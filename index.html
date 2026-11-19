@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket Triage Helper — Raj Prasad</title>
+<meta name="description" content="Rule-based support ticket triage: category, priority, entities, routing and a draft reply. Runs entirely in your browser.">
+<style>
+:root{
+  --bg:#0b0d10;--panel:#12151a;--panel2:#171b21;--line:#232830;--line2:#2d333d;
+  --text:#e6e8eb;--muted:#8b93a1;--dim:#5f6774;
+  --ok:#3fb950;--warn:#d29922;--bad:#f85149;--info:#58a6ff;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --r:10px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--accent)}
+.wrap{max-width:1240px;margin:0 auto;padding:28px 24px 56px}
+header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{width:38px;height:38px;border-radius:9px;background:var(--accent);display:grid;place-items:center;color:#0b0d10;font:700 15px var(--mono);letter-spacing:-.5px;flex:none}
+h1{font-size:20px;margin:0;letter-spacing:-.2px}
+.tag{color:var(--muted);margin:2px 0 0;font-size:13.5px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+button,.btn{appearance:none;border:1px solid var(--line2);background:var(--panel2);color:var(--text);font:500 13px var(--sans);padding:7px 12px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+button:hover,.btn:hover{border-color:var(--dim)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#0b0d10;font-weight:600}
+button.primary:hover{filter:brightness(1.08)}
+button.ghost{background:transparent}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.panel>.hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+.panel>.bd{padding:14px}
+textarea,input[type=text],input[type=number],select{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:8px;color:var(--text);font:12.5px/1.55 var(--mono);padding:10px 11px;outline:none}
+textarea{resize:vertical;min-height:260px}
+textarea:focus,input:focus,select:focus{border-color:var(--accent)}
+label.f{display:block;font:600 11.5px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin:12px 0 6px}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.stat .k{font:600 11px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.stat .v{font:600 20px var(--sans);margin-top:2px;letter-spacing:-.3px}
+.stat.bad .v{color:var(--bad)}.stat.warn .v{color:var(--warn)}.stat.ok .v{color:var(--ok)}
+.findings{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.finding{display:flex;gap:10px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--info);border-radius:8px;padding:9px 12px}
+.finding.bad{border-left-color:var(--bad)}.finding.warn{border-left-color:var(--warn)}.finding.ok{border-left-color:var(--ok)}
+.finding b{display:block;font-size:13.5px}
+.finding span{color:var(--muted);font-size:13px}
+.pill{display:inline-block;font:600 11px var(--mono);padding:2px 7px;border-radius:999px;border:1px solid var(--line2);color:var(--muted);white-space:nowrap}
+.pill.bad{color:var(--bad);border-color:#5a2526;background:#2a1213}
+.pill.warn{color:var(--warn);border-color:#4d3a12;background:#261d09}
+.pill.ok{color:var(--ok);border-color:#1f4a2a;background:#0f2416}
+.pill.info{color:var(--info);border-color:#1d3a5c;background:#0d1b2c}
+.empty{color:var(--dim);text-align:center;padding:48px 16px;font-size:13.5px}
+.empty b{display:block;color:var(--muted);font-size:14.5px;margin-bottom:4px}
+code,.mono{font-family:var(--mono);font-size:12.5px}
+.kv{display:grid;grid-template-columns:minmax(110px,max-content) 1fr;gap:6px 14px;font-size:13px}
+.kv dt{color:var(--muted);font-family:var(--mono);font-size:12px;padding-top:1px}
+.kv dd{margin:0;word-break:break-all}
+.note{color:var(--dim);font-size:12.5px;margin-top:10px}
+footer.foot{margin-top:28px;color:var(--dim);font-size:12.5px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+footer.foot a{color:var(--muted)}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--panel2);border:1px solid var(--line2);padding:8px 14px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none;font-size:13px}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.tabs{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:9px;width:max-content}
+.tabs button{border:0;background:transparent;color:var(--muted);padding:6px 14px}
+.tabs button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{padding:4px 10px;font-size:12px;border-radius:999px}
+.chips button.on{border-color:var(--accent);color:var(--accent)}
+pre.out{margin:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
+h3.sec{font:600 12px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin:18px 0 8px}
+h3.sec:first-child{margin-top:0}
+/* --- project-specific --- */
+:root{--accent:#fb7185}
+mark{padding:0 2px;border-radius:3px;background:transparent;color:inherit}
+mark.m-bad{background:#2a1213;color:var(--bad)}
+mark.m-warn{background:#261d09;color:var(--warn)}
+mark.m-info{background:#0d1b2c;color:var(--info)}
+mark.m-ok{background:#0f2416;color:var(--ok)}
+.legend{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.sw{width:10px;height:10px;border-radius:3px;display:inline-block}
+.stat.cat .v{font-size:16px;line-height:1.3}
+ul.check{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+ul.check li{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;display:flex;gap:9px;align-items:baseline}
+ul.check li::before{content:"▸";color:var(--accent);flex:none}
+#reply{min-height:190px}
+.replybar{display:flex;justify-content:flex-end;margin-top:8px}
+label.f:first-child{margin-top:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <div class="mark">TRI</div>
+      <div>
+        <h1>Ticket Triage Helper</h1>
+        <p class="tag">Paste a support ticket, get category, priority, routing and a draft reply — rule-based, no AI.</p>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="loadSample">Load sample</button>
+      <button id="copyTop">Copy reply</button>
+      <button class="ghost" id="clearBtn">Clear</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="panel">
+      <div class="hd"><span>Ticket input</span><span class="pill info">live</span></div>
+      <div class="bd">
+        <label class="f">Sample tickets</label>
+        <div class="chips" id="chips"></div>
+        <label class="f" for="tier">Customer plan tier</label>
+        <select id="tier">
+          <option value="Free">Free</option>
+          <option value="Pro" selected>Pro</option>
+          <option value="Enterprise">Enterprise</option>
+        </select>
+        <label class="f" for="ticket">Subject + body</label>
+        <textarea id="ticket" placeholder="Subject: Charged twice for my renewal&#10;&#10;Hi, I'm Dana. I was charged twice on 11/14 — invoice INV-20481. Could you refund the duplicate?&#10;&#10;Thanks,&#10;Dana" spellcheck="false"></textarea>
+        <p class="note">Analysis runs as you type (~250ms debounce). Everything stays in your browser — nothing is sent anywhere.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="hd"><span>Triage output</span><span class="pill" id="outPill">idle</span></div>
+      <div class="bd">
+        <div id="dyn">
+          <div class="empty"><b>Nothing to triage yet</b>Paste a ticket on the left, or load one of the samples.</div>
+        </div>
+        <div id="draftWrap" style="display:none">
+          <h3 class="sec">Draft reply</h3>
+          <textarea id="reply" spellcheck="false"></textarea>
+          <div class="replybar"><button class="primary" id="copyReply">Copy reply</button></div>
+          <p class="note">Editable — tweak it before sending. Re-running the analysis won't overwrite your edits.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="foot">
+    <span>Built by <a href="https://github.com/rajprasad19">Raj Prasad</a></span>
+    <span>Rule-based · runs in your browser · <a href="https://github.com/rajprasad19/ticket-triage">source</a></span>
+  </footer>
+
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uniq = a => [...new Set(a)];
+const rx = (src, flags='gi') => new RegExp(src, flags);
+function allMatches(re, text){
+  const out = []; let m;
+  re.lastIndex = 0;
+  while ((m = re.exec(text)) !== null){
+    if (m[0] === '') { re.lastIndex++; continue; }
+    out.push({start:m.index, end:m.index + m[0].length, text:m[0]});
+  }
+  return out;
+}
+
+/* ---------- category rules (weighted keywords) ---------- */
+const CATS = [
+  {name:'Billing', team:'Billing', kw:{'charged twice':4,'double charge':4,'refund':3,'invoice':3,'billing':3,'charge':2,'payment':2,'receipt':2,'renewal':2,'card':1,'subscription':1,'overcharged':3}},
+  {name:'Login / SSO', team:'Identity', kw:{'sso':4,'saml':4,'okta':3,'oauth':3,'log in':3,'login':3,'sign in':3,'password':2,'authentication':3,'2fa':3,'mfa':3,'locked out':3,'identity provider':3}},
+  {name:'Bug / Error', team:'Tier 2 Engineering', kw:{'bug':3,'crash':3,'error':2,'exception':3,'traceback':3,'stack trace':3,'broken':2,'not working':2,'fails':2,'500':2,'502':2,'timeout':2}},
+  {name:'Outage', team:'SRE / On-call', kw:{'outage':4,'down':3,'offline':3,'unavailable':3,'all users':4,'nobody can':4,"can't access":3,'production':2,'incident':2,'entire company':3}},
+  {name:'Data / Export', team:'Tier 2 Engineering', kw:{'export':3,'import':2,'csv':2,'download':2,'backup':2,'migration':2,'sync':2,'data':1,'report':1}},
+  {name:'Feature request', team:'Product', kw:{'feature request':5,'could you add':4,'please add':3,'enhancement':3,'would love':2,'suggestion':2,'roadmap':2,'wish':2,'bulk':1}},
+  {name:'How-to', team:'Success', kw:{'how do i':4,'how can i':4,'how to':3,'where do i':3,'is it possible':2,'documentation':2,'docs':2,'guide':2,'tutorial':2,'best way':2,'quick question':2}},
+  {name:'Account / Cancellation', team:'Success', kw:{'cancellation':4,'cancel':3,'delete my account':4,'close my account':4,'deactivate':3,'downgrade':2,'gdpr':2,'account':1,'upgrade':1,'trial':1}},
+  {name:'Security', team:'Security / Trust & Safety', kw:{'breach':5,'compromised':5,'hacked':5,'account takeover':5,'unauthorized':4,'phishing':4,'malware':4,'logged in from':4,'changed my email':4,'changed my password':4,'leaked':3,'stolen':3,'suspicious':2}}
+];
+
+/* ---------- priority signals ---------- */
+const ACRONYMS = new Set(['SSO','SAML','OKTA','API','HTTP','HTTPS','URL','CSV','JSON','SLA','MFA','INV','ORD','AWS','GCP','UI','UX','IT','QA','SDK','SQL','HTML','CSS','PDF','SSO']);
+const SIGNALS = [
+  {id:'outage', cls:'bad', w:4, label:'Outage language', re:/\b(down|outage|offline|can'?t access|all users|nobody can|production|entire company)\b/gi},
+  {id:'security', cls:'bad', w:4, label:'Security concern', re:/\b(breach|compromised|unauthorized|phishing|hacked|malware|account takeover|logged in from|someone (?:else )?(?:logged|signed) in|changed my (?:email|password)|didn['’]?t make this change)\b/gi},
+  {id:'money', cls:'warn', w:2, label:'Money at stake', re:/\b(charged twice|double charge|refund|overcharged|billing error|losing (?:sales|money|revenue|customers)|lost (?:sales|revenue)|can'?t (?:check ?out|pay|take payments))\b/gi},
+  {id:'urgency', cls:'warn', w:1, label:'Urgency / deadline', re:/\b(asap|urgent|urgently|immediately|deadline|today|right now|time[- ]sensitive)\b/gi},
+  {id:'frustration', cls:'warn', w:1, label:'Frustration', re:/(!!!|\bunacceptable\b|\bthird time\b|\bsecond time\b|\bfrustrated\b|\bfurious\b|\bterrible\b)/gi}
+];
+const CAPS_RE = /\b[A-Z]{4,}\b/g;
+// confirmed account-takeover / breach wording forces P1 on every tier
+const TAKEOVER_RE = /\b(breach|compromised|hacked|account takeover|logged in from|someone (?:else )?(?:logged|signed) in|changed my (?:email|password)|didn['’]?t make this change)\b/i;
+const SLA = {P1:'1 hour', P2:'4 hours', P3:'1 business day', P4:'3 business days'};
+
+/* ---------- checklists & reply openers per category ---------- */
+/* ask = internal wording; reply = customer-facing (second person); skip = drop from reply when that entity was already extracted */
+const CHECKLISTS = {
+  'Billing':[
+    {ask:'Invoice ID (e.g. INV-12345)', reply:'The invoice ID (e.g. INV-12345)', skip:'id'},
+    {ask:'Last 4 digits of the card', reply:'The last 4 digits of the card used'},
+    {ask:'Date and amount of the charge', reply:'The date and amount of the charge', skip:'when'}],
+  'Login / SSO':[
+    {ask:'Identity provider (Okta, Azure AD, etc.)', reply:'Your identity provider (Okta, Azure AD, etc.)'},
+    {ask:'Exact timestamp of a failed attempt, with timezone', reply:'The exact timestamp of a failed attempt, with timezone', skip:'when'},
+    {ask:'Browser + version (or mobile app version)', reply:'Your browser + version (or mobile app version)'},
+    {ask:'HAR file of the failed login flow', reply:'A HAR file of the failed login flow, if you can capture one'},
+    {ask:'Which users are affected — all or a subset', reply:'Which users are affected — all or a subset'}],
+  'Bug / Error':[
+    {ask:'Steps to reproduce', reply:'Steps to reproduce the issue'},
+    {ask:'Screenshot or screen recording', reply:'A screenshot or screen recording'},
+    {ask:'Console / network errors', reply:'Any console / network errors you see', skip:'code'},
+    {ask:'HAR file if requests are involved', reply:'A HAR file if requests are involved'}],
+  'Outage':[
+    {ask:'When it started, with timezone', reply:'When it started, with timezone', skip:'when'},
+    {ask:'Scope: all users or a subset', reply:'Whether all users or just a subset are affected'},
+    {ask:'What they see — error text or screenshot', reply:'What you see — error text or a screenshot'},
+    {ask:'Any recent changes on their side', reply:'Any recent changes on your side'}],
+  'Data / Export':[
+    {ask:'Export / job ID or reference', reply:'The export / job ID or reference', skip:'id'},
+    {ask:'Data range and format (CSV, JSON, …)', reply:'The data range and format (CSV, JSON, …)'},
+    {ask:'When it started and how long it ran', reply:'When it started and how long it ran', skip:'when'},
+    {ask:'Any error code shown', reply:'Any error code shown', skip:'code'}],
+  'Feature request':[
+    {ask:'The workflow they want to improve', reply:'The workflow you want to improve'},
+    {ask:'How they handle it today', reply:'How you handle it today'},
+    {ask:'How many users it affects and how often', reply:'How many users it affects and how often'}],
+  'How-to':[
+    {ask:'What they are trying to accomplish', reply:'What you are trying to accomplish'},
+    {ask:'What they have tried so far', reply:'What you have tried so far'},
+    {ask:'Their plan / workspace context', reply:'Your plan / workspace context'}],
+  'Account / Cancellation':[
+    {ask:'Account email and workspace', reply:'Your account email and workspace'},
+    {ask:'Whether they want their data exported first', reply:"Whether you'd like your data exported first"},
+    {ask:'Effective date (and reason, if they want to share)', reply:'The effective date (and reason, if you want to share)'}],
+  'Security':[
+    {ask:'When they first noticed it', reply:'When you first noticed it', skip:'when'},
+    {ask:'Whether they can still log in', reply:'Whether you can still log in'},
+    {ask:'Recent emails about password or email changes', reply:'Any recent emails about password or email changes'},
+    {ask:'Whether they use the same password elsewhere', reply:'Whether you use the same password on other sites'}]
+};
+const OPENERS = {
+  'Billing':"Thanks for flagging this — a duplicate charge is annoying, and I'll get to the bottom of it.",
+  'Login / SSO':"Sorry for the trouble logging in — I know that blocks everything else, so I'm treating this as a priority.",
+  'Bug / Error':"Thanks for the detailed report — that error shouldn't be happening, and I'd like to reproduce it on our side.",
+  'Outage':"Thanks for reporting this — if access is down for your team, that's our top concern right now.",
+  'Data / Export':"Thanks for the report — an export that stalls is frustrating, especially when it's part of a routine.",
+  'Feature request':"Thanks for the suggestion — this is exactly the kind of feedback that shapes our roadmap.",
+  'How-to':"Happy to help with that!",
+  'Account / Cancellation':"Thanks for reaching out — I can help with your account.",
+  'Security':"Thanks for reporting this right away — we take anything security-related seriously, and I'm escalating it now."
+};
+
+/* ---------- samples ---------- */
+const SAMPLES = [
+  {label:'Enterprise SSO outage', tier:'Enterprise', text:
+"Subject: URGENT: SSO login down for entire company\n\nNone of our 400 users can log in via Okta since 9am this morning. We're getting a SAML error on every attempt and production work is blocked for the whole company. This is unacceptable — we have a deadline today. Please treat this as urgent.\n\nThanks,\nDana\nIT Operations, Meridian Labs"},
+  {label:'Pro double charge', tier:'Pro', text:
+"Subject: Charged twice for my Pro renewal\n\nHi, I'm Marcus. I was charged twice for my Pro plan renewal on 11/14 — invoice INV-20481 and a second charge of $29 on the same card ending 4421. This is the third time billing has messed up and I'd like a refund for the duplicate charge asap.\n\n- Marcus"},
+  {label:'Export hangs with 502', tier:'Pro', text:
+"Subject: Data export hangs, then returns 502\n\nHi, I'm Priya. Our nightly CSV export (job #48213) hangs at about 80% and then fails with \"502 Gateway Timeout\". It started yesterday around 11pm. We pull it from https://app.example.com/exports and it worked fine last week. Console shows: Error: upstream timed out reading response.\n\nThanks,\nPriya"},
+  {label:'Feature request', tier:'Free', text:
+"Subject: Feature request: bulk tag editing\n\nHello! Our team would love the ability to edit tags on multiple tickets at once. Right now we do them one by one and it eats a lot of time during weekly reviews. Could you add a bulk-select option in the inbox? Even a simple multi-select with a tag dropdown would be a huge win.\n\nBest,\nAvery"},
+  {label:'Polite how-to', tier:'Free', text:
+"Subject: How do I set up webhook retries?\n\nHi there — quick question. How do I configure automatic retries for failed webhook deliveries? I read the docs at https://docs.example.com/webhooks but I'm not sure where the retry setting lives. Is it possible to set a custom backoff?\n\nThanks,\nSam"}
+];
+
+/* ---------- entity extraction ---------- */
+function extractEntities(text){
+  const emails = uniq(allMatches(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, text).map(m=>m.text));
+  const urls = uniq(allMatches(/https?:\/\/[^\s<>"')\]]+/gi, text).map(m=>m.text.replace(/[.,;]+$/,'')));
+  const ids = uniq(allMatches(/\bINV-\d+\b|\bORD-\d+\b|#\d{3,}\b|\b(?:in|ch|pi|sub|cus)_[A-Za-z0-9]{6,}\b/g, text).map(m=>m.text));
+  const codes = uniq(allMatches(/\b[45]\d{2}\b(?!\s*(?:users|people|seats|accounts|employees|records|rows|items|tickets|customers))/gi, text).map(m=>m.text));
+  const errs = [];
+  allMatches(/["“']([^"”'\n]{4,120}?(?:error|failed|timeout|timed out|denied|invalid|exception)[^"”'\n]{0,60})["”']/gi, text)
+    .forEach(m=>errs.push(m.text.slice(1,-1)));
+  text.split('\n').forEach(line=>{
+    const m = line.match(/\b(?:error|exception)\s*[:]\s*(.{3,120})/i);
+    if (m) errs.push(m[1].trim());
+  });
+  const when = uniq([
+    ...allMatches(/\b\d{4}-\d{2}-\d{2}\b/g, text),
+    ...allMatches(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, text),
+    ...allMatches(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\b/gi, text),
+    ...allMatches(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, text)
+  ].map(m=>m.text));
+  return {emails, urls, ids, codes, errors:uniq(errs), when};
+}
+
+/* ---------- name detection ---------- */
+function findName(text){
+  // introduction: case-insensitive lead-in, captured name stays capitalised; curly apostrophes ok
+  let m = text.match(/(?:[Hh]i|[Hh]ello|[Hh]ey)?,?\s*(?:I['’]?m|I am|[Tt]his is|[Mm]y name is)\s+([A-Z][a-z]{1,20})\b/);
+  if (m) return m[1];
+  // sign-off on its own line
+  m = text.match(/(?:thanks|thank you|best|regards|cheers)[,!\s]*\n\s*(?:[-–]\s*)?([A-Z][a-z]{1,20})\b/i);
+  if (m) return m[1];
+  m = text.match(/^\s*[-–]\s*([A-Z][a-z]{1,20})\s*$/m);
+  if (m) return m[1];
+  // inline sign-off at the very end: "… one? Thanks, Marcus"
+  m = text.match(/(?:thanks|thank you|best|regards|cheers)[,!\s]+([A-Z][a-z]{1,20})\b[.!]?\s*$/i);
+  if (m) return m[1];
+  return null;
+}
+
+/* ---------- core triage ---------- */
+function triage(text, tier){
+  // categories
+  const scored = CATS.map(c=>{
+    let score = 0; const hits = [];
+    for (const [kw,w] of Object.entries(c.kw)){
+      const n = allMatches(rx('\\b' + kw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '\\b'), text).length;
+      if (n){ score += w * Math.min(n,2); hits.push(kw); }
+    }
+    return {...c, score, hits};
+  }).sort((a,b)=>b.score-a.score);
+  const top = scored[0], second = scored[1];
+  const weak = top.score === 0;
+  const category = weak ? 'How-to' : top.name;
+  const runnerUp = (!weak && second.score > 0 && top.score - second.score <= 2) ? second : null;
+
+  // signals
+  const signals = [];
+  const ranges = [];
+  for (const s of SIGNALS){
+    const ms = allMatches(s.re, text);
+    if (ms.length){
+      signals.push({...s, words:uniq(ms.map(m=>m.text.toLowerCase()))});
+      ms.forEach(m=>ranges.push({start:m.start,end:m.end,cls:s.cls}));
+    }
+  }
+  const caps = allMatches(CAPS_RE, text).filter(m=>!ACRONYMS.has(m.text));
+  if (caps.length){
+    const existing = signals.find(s=>s.id==='frustration');
+    const words = uniq(caps.map(m=>m.text));
+    if (existing) existing.words = uniq([...existing.words, ...words]);
+    else signals.push({id:'frustration', cls:'warn', w:1, label:'Frustration', words});
+    caps.forEach(m=>ranges.push({start:m.start,end:m.end,cls:'warn'}));
+  }
+  const hasSecurity = signals.some(s=>s.id==='security');
+  const takeover = TAKEOVER_RE.test(text);
+  const score = signals.reduce((a,s)=>a+s.w,0);
+  let priority = score >= 7 ? 'P1' : score >= 4 ? 'P2' : score >= 2 ? 'P3' : 'P4';
+  let tierNote = null;
+  if (takeover && priority !== 'P1'){
+    priority = 'P1';
+    tierNote = 'Account-takeover / breach signal — P1 on every tier.';
+  } else if (tier === 'Enterprise' && priority !== 'P1'){
+    priority = 'P' + (Number(priority[1]) - 1);
+    tierNote = 'Enterprise tier bumped priority up one level.';
+  }
+  if (tier === 'Free' && priority === 'P1' && !hasSecurity && !takeover){
+    priority = 'P2';
+    tierNote = 'Free tier caps at P2 unless it is a security issue.';
+  }
+
+  // highlighted ticket: signal ranges + top-category keyword ranges
+  const catForMarks = weak ? null : top;
+  if (catForMarks){
+    for (const kw of catForMarks.hits){
+      allMatches(rx('\\b' + kw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '\\b'), text)
+        .forEach(m=>ranges.push({start:m.start,end:m.end,cls:'info'}));
+    }
+  }
+  ranges.sort((a,b)=>a.start-b.start || b.end-a.end);
+  let html = '', pos = 0;
+  for (const r of ranges){
+    if (r.start < pos) continue;
+    html += esc(text.slice(pos, r.start)) + '<mark class="m-' + r.cls + '">' + esc(text.slice(r.start, r.end)) + '</mark>';
+    pos = r.end;
+  }
+  html += esc(text.slice(pos));
+
+  const entities = extractEntities(text);
+  const cat = CATS.find(c=>c.name===category);
+  const team = cat.team;
+  const checklist = CHECKLISTS[category];
+  const name = findName(text);
+
+  // tags
+  const slug = category.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  const tags = [{t:slug, cls:'info'}, {t:priority.toLowerCase(), cls:priority==='P1'?'bad':priority==='P2'?'warn':'ok'}, {t:tier.toLowerCase(), cls:''}];
+  signals.forEach(s=>tags.push({t:s.id, cls:s.cls==='bad'?'bad':'warn'}));
+
+  // draft reply: second-person checklist, skipping anything already extracted
+  const idClause = entities.ids.length ? '\n\nI can see ' + entities.ids.slice(0,3).join(', ') + ' referenced — I\'ll start there.' : '';
+  const askItems = checklist.filter(c =>
+    !(c.skip === 'id' && entities.ids.length) &&
+    !(c.skip === 'when' && entities.when.length) &&
+    !(c.skip === 'code' && (entities.codes.length || entities.errors.length)));
+  const askBlock = askItems.length ? '\n\nSo I can dig in faster, could you send over:\n' + askItems.map(c=>'- ' + c.reply).join('\n') : '';
+  const securityLine = category === 'Security' ? '\n\nIf you can still log in, please reset your password and turn on two-factor authentication (2FA) right away.' : '';
+  const reply = 'Hi ' + (name || 'there') + ',\n\n' + OPENERS[category] + idClause + askBlock + securityLine +
+    '\n\nI\'ll keep this ticket open and update you as soon as I know more.\n\nBest,\n[Your name]';
+
+  return {category, runnerUp, weak, top, priority, signals, tierNote, html, entities, team, sla:SLA[priority], tags, checklist, reply, name};
+}
+
+/* ---------- rendering ---------- */
+function render(r){
+  const pCls = r.priority==='P1'?'bad':r.priority==='P2'?'warn':'ok';
+  let h = '<div class="stats">' +
+    '<div class="stat cat"><div class="k">Category</div><div class="v">' + esc(r.category) + '</div></div>' +
+    '<div class="stat ' + pCls + '"><div class="k">Priority</div><div class="v">' + r.priority + '</div></div>' +
+    '<div class="stat"><div class="k">Team</div><div class="v" style="font-size:16px;line-height:1.3">' + esc(r.team) + '</div></div>' +
+    '<div class="stat"><div class="k">SLA</div><div class="v" style="font-size:16px;line-height:1.3">' + esc(r.sla) + '</div></div>' +
+    '</div>';
+
+  h += '<div class="findings">';
+  if (r.weak) h += '<div class="finding warn"><div><b>No strong keyword match</b><span>Defaulting to How-to / Success — read the ticket before routing.</span></div></div>';
+  r.signals.forEach(s=>{
+    h += '<div class="finding ' + s.cls + '"><div><b>' + esc(s.label) + ' (+' + s.w + ')</b><span>matched: ' + esc(s.words.join(', ')) + '</span></div></div>';
+  });
+  if (r.runnerUp) h += '<div class="finding"><div><b>Close call: ' + esc(r.runnerUp.name) + '</b><span>scored ' + r.runnerUp.score + ' vs ' + r.top.score + ' for ' + esc(r.category) + ' — worth a quick human check.</span></div></div>';
+  if (r.tierNote) h += '<div class="finding ok"><div><b>Plan tier applied</b><span>' + esc(r.tierNote) + '</span></div></div>';
+  if (!r.signals.length && !r.weak) h += '<div class="finding ok"><div><b>No escalation signals</b><span>Routine handling looks fine.</span></div></div>';
+  h += '</div>';
+
+  h += '<h3 class="sec">Highlighted ticket</h3><pre class="out">' + r.html + '</pre>' +
+    '<div class="legend">' +
+    '<span><i class="sw" style="background:#2a1213;box-shadow:inset 0 0 0 1px var(--bad)"></i>outage / security</span>' +
+    '<span><i class="sw" style="background:#261d09;box-shadow:inset 0 0 0 1px var(--warn)"></i>money / urgency / frustration</span>' +
+    '<span><i class="sw" style="background:#0d1b2c;box-shadow:inset 0 0 0 1px var(--info)"></i>category keywords</span></div>';
+
+  const e = r.entities;
+  const rows = [['Emails',e.emails],['URLs',e.urls],['IDs',e.ids],['HTTP codes',e.codes],['Error strings',e.errors],['Dates / times',e.when]].filter(([,v])=>v.length);
+  h += '<h3 class="sec">Entities</h3>';
+  h += rows.length ? '<dl class="kv">' + rows.map(([k,v])=>'<dt>'+esc(k)+'</dt><dd class="mono">'+esc(v.join('  ·  '))+'</dd>').join('') + '</dl>'
+                   : '<p class="note">No emails, URLs, IDs, error codes or dates detected.</p>';
+
+  h += '<h3 class="sec">Routing</h3><div class="kv" style="margin-bottom:8px"><dt>Team</dt><dd>' + esc(r.team) + '</dd><dt>SLA target</dt><dd>' + esc(r.sla) + ' (' + r.priority + ')</dd></div>' +
+    '<div class="chips">' + r.tags.map(t=>'<span class="pill ' + t.cls + '">' + esc(t.t) + '</span>').join('') + '</div>';
+
+  h += '<h3 class="sec">Ask the customer for</h3><ul class="check">' + r.checklist.map(c=>'<li>' + esc(c.ask) + '</li>').join('') + '</ul>';
+
+  $('dyn').innerHTML = h;
+  $('draftWrap').style.display = '';
+  if (!replyDirty) $('reply').value = r.reply;
+  $('outPill').textContent = r.priority;
+  $('outPill').className = 'pill ' + pCls;
+}
+function showEmpty(){
+  $('dyn').innerHTML = '<div class="empty"><b>Nothing to triage yet</b>Paste a ticket on the left, or load one of the samples.</div>';
+  $('draftWrap').style.display = 'none';
+  $('outPill').textContent = 'idle';
+  $('outPill').className = 'pill';
+}
+
+/* ---------- wiring ---------- */
+let debounceTimer = null, replyDirty = false, sampleIdx = -1;
+function analyze(){
+  const text = $('ticket').value.trim();
+  if (!text){ showEmpty(); return; }
+  render(triage(text, $('tier').value));
+}
+function toast(msg){
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(()=>t.classList.remove('show'), 1800);
+}
+function loadSample(i){
+  sampleIdx = i;
+  const s = SAMPLES[i];
+  $('ticket').value = s.text;
+  $('tier').value = s.tier;
+  replyDirty = false;
+  document.querySelectorAll('#chips button').forEach((b,j)=>b.classList.toggle('on', j===i));
+  analyze();
+}
+async function copyReply(){
+  const text = $('reply').value;
+  if (!text.trim()){ toast('Nothing to copy yet'); return; }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(text);
+    } else {
+      $('reply').focus(); $('reply').select();
+      document.execCommand('copy');
+    }
+    toast('Reply copied to clipboard');
+  } catch (err) {
+    $('reply').focus(); $('reply').select();
+    try { document.execCommand('copy'); toast('Reply copied to clipboard'); }
+    catch (e2) { toast('Copy failed — select the text manually'); }
+  }
+}
+function init(){
+  $('chips').innerHTML = SAMPLES.map((s,i)=>'<button data-i="' + i + '">' + esc(s.label) + '</button>').join('');
+  $('chips').addEventListener('click', e=>{
+    const b = e.target.closest('button');
+    if (b) loadSample(Number(b.dataset.i));
+  });
+  $('ticket').addEventListener('input', ()=>{
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(analyze, 250);
+  });
+  $('tier').addEventListener('change', analyze);
+  $('reply').addEventListener('input', ()=>{ replyDirty = true; });
+  $('loadSample').addEventListener('click', ()=>{
+    loadSample((sampleIdx + 1) % SAMPLES.length);
+    toast('Loaded: ' + SAMPLES[sampleIdx].label);
+  });
+  $('copyTop').addEventListener('click', copyReply);
+  $('copyReply').addEventListener('click', copyReply);
+  $('clearBtn').addEventListener('click', ()=>{
+    $('ticket').value = '';
+    $('reply').value = '';
+    replyDirty = false; sampleIdx = -1;
+    document.querySelectorAll('#chips button').forEach(b=>b.classList.remove('on'));
+    showEmpty();
+    $('ticket').focus();
+  });
+  if (location.hash === '#sample') loadSample(0);
+}
+init();
+</script>
+</body>
+</html>
