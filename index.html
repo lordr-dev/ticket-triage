@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ticket Triage Helper — Raj Prasad</title>
-<meta name="description" content="Rule-based support ticket triage: category, priority, entities, routing and a draft reply. Runs entirely in your browser.">
+<meta name="description" content="Rule-based support ticket triage: category, priority, entities, routing, a draft reply and a Linear hand-off. Runs in your browser.">
 <style>
 :root{
   --bg:#0b0d10;--panel:#12151a;--panel2:#171b21;--line:#232830;--line2:#2d333d;
@@ -34,7 +34,7 @@ button.ghost{background:transparent}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .panel>.hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
 .panel>.bd{padding:14px}
-textarea,input[type=text],input[type=number],select{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:8px;color:var(--text);font:12.5px/1.55 var(--mono);padding:10px 11px;outline:none}
+textarea,input[type=text],input[type=password],input[type=number],select{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:8px;color:var(--text);font:12.5px/1.55 var(--mono);padding:10px 11px;outline:none}
 textarea{resize:vertical;min-height:260px}
 textarea:focus,input:focus,select:focus{border-color:var(--accent)}
 label.f{display:block;font:600 11.5px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin:12px 0 6px}
@@ -91,6 +91,15 @@ ul.check li::before{content:"▸";color:var(--accent);flex:none}
 #reply{min-height:190px}
 .replybar{display:flex;justify-content:flex-end;margin-top:8px}
 label.f:first-child{margin-top:0}
+#linWrap{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+#linBody{min-height:220px}
+#linKeyForm{display:flex;gap:8px;flex-wrap:wrap}
+#linKeyForm input{flex:1 1 200px;width:auto}
+.linbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.dupe{justify-content:space-between;flex-wrap:wrap}
+.dupe>div{flex:1 1 240px}
+button:disabled{opacity:.45;cursor:not-allowed}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -125,7 +134,7 @@ label.f:first-child{margin-top:0}
         </select>
         <label class="f" for="ticket">Subject + body</label>
         <textarea id="ticket" placeholder="Subject: Charged twice for my renewal&#10;&#10;Hi, I'm Dana. I was charged twice on 11/14 — invoice INV-20481. Could you refund the duplicate?&#10;&#10;Thanks,&#10;Dana" spellcheck="false"></textarea>
-        <p class="note">Analysis runs as you type (~250ms debounce). Everything stays in your browser — nothing is sent anywhere.</p>
+        <p class="note">Analysis runs as you type (~250ms debounce). Nothing leaves your browser unless you connect Linear and use it.</p>
       </div>
     </section>
 
@@ -140,6 +149,41 @@ label.f:first-child{margin-top:0}
           <textarea id="reply" spellcheck="false"></textarea>
           <div class="replybar"><button class="primary" id="copyReply">Copy reply</button></div>
           <p class="note">Editable — tweak it before sending. Re-running the analysis won't overwrite your edits.</p>
+
+          <div id="linWrap">
+            <h3 class="sec">Hand off to Linear <span class="pill" id="linMode">not connected</span></h3>
+            <div id="linFit"></div>
+            <div class="row">
+              <div><label class="f" for="linType">Issue type</label>
+                <select id="linType"><option value="bug">Bug</option><option value="feature">Feature request</option></select></div>
+              <div><label class="f" for="linPriority">Linear priority</label>
+                <select id="linPriority"><option value="1">Urgent</option><option value="2">High</option><option value="3">Medium</option><option value="4">Low</option></select></div>
+            </div>
+            <label class="f" for="linTitle">Title</label>
+            <input type="text" id="linTitle" maxlength="200" autocomplete="off">
+            <label class="f" for="linBody">Description (Markdown)</label>
+            <textarea id="linBody" spellcheck="false"></textarea>
+            <p class="note" id="linRedacted"></p>
+            <div class="linbar"><button id="linCopy">Copy as Markdown</button><button id="linDemo">Try with demo workspace</button></div>
+
+            <label class="f" for="linKey">Connect your workspace</label>
+            <form id="linKeyForm" autocomplete="off">
+              <input type="password" id="linKey" placeholder="Linear personal API key" autocomplete="off" spellcheck="false">
+              <button type="submit" id="linConnect">Connect</button>
+              <button type="button" id="linDisconnect" hidden>Disconnect</button>
+            </form>
+            <p class="note">The key is kept in memory only, sent only to api.linear.app, and gone when you close or reload the page.</p>
+
+            <div id="linReady" hidden>
+              <label class="f" for="linTeam">Team</label>
+              <select id="linTeam"></select>
+              <div class="linbar">
+                <button class="primary" id="linCheck">Check for duplicates</button>
+                <button id="linCreate" disabled>Create issue</button>
+              </div>
+            </div>
+            <div id="linOut" class="findings" style="margin-top:12px" aria-live="polite"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -450,12 +494,257 @@ function showEmpty(){
   $('outPill').className = 'pill';
 }
 
+/* ---------- Linear hand-off: building the issue ---------- */
+const LINEAR_URL = 'https://api.linear.app/graphql';
+const ISSUE_CATS = {'Bug / Error':'bug', 'Outage':'bug', 'Login / SSO':'bug', 'Data / Export':'bug', 'Feature request':'feature'};
+
+// Issues are visible to a whole workspace, so strip contact details, card numbers and credentials first.
+const REDACTIONS = [
+  {what:'credential', re:/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}\b|\blin_(?:api|oauth)_[A-Za-z0-9]{8,}\b|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*|\bBearer\s+[\w.~+/=-]{12,}/g},
+  {what:'email', re:/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi},
+  {what:'card number', re:/\b\d(?:[ -]?\d){12,18}\b/g},
+  {what:'phone number', re:/(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g}
+];
+function redact(text){
+  const counts = {};
+  for (const {what, re} of REDACTIONS){
+    text = text.replace(re, ()=>{ counts[what] = (counts[what] || 0) + 1; return '[' + what + ' removed]'; });
+  }
+  return {text, counts};
+}
+function splitTicket(text){
+  const m = text.match(/^\s*subject:[ \t]*(.*)(?:\n|$)/i);
+  return m ? {subject:m[1].trim(), body:text.slice(m[0].length).trim()} : {subject:'', body:text.trim()};
+}
+function issueTitle(text){
+  const {subject, body} = splitTicket(text);
+  let t = subject || body.split('\n').find(l=>l.trim() && !/^(hi|hello|hey)\b[^.!?]{0,30}$/i.test(l.trim())) || 'Customer report';
+  t = t.trim().replace(/^(?:(?:re|fwd?|urgent|asap|help|bug|feature request)\s*[:!-]+\s*)+/i, '').trim() || t.trim();
+  t = t[0].toUpperCase() + t.slice(1);
+  return t.length > 120 ? t.slice(0, 117).trimEnd() + '…' : t;
+}
+function buildIssue(r, text, tier, type){
+  const {subject, body} = splitTicket(text);
+  const e = r.entities;
+  const facts = [['Plan', tier], ['Triage', r.priority + ' (' + (r.signals.map(s=>s.label.toLowerCase()).join(', ') || 'no escalation signals') + ')'],
+    ['Reported times', e.when.join(', ')], ['HTTP codes', e.codes.join(', ')], ['Error text', e.errors.join(' | ')],
+    ['References', e.ids.join(', ')], ['URLs', e.urls.join(' ')]].filter(([,v])=>v);
+  const got = {id:e.ids.length, when:e.when.length, code:e.codes.length || e.errors.length};
+  // A type the ticket wasn't categorised as (e.g. a how-to that turns out to be a bug) uses that type's own questions.
+  const fits = ISSUE_CATS[r.category] === type;
+  const list = fits ? r.checklist : CHECKLISTS[type === 'bug' ? 'Bug / Error' : 'Feature request'];
+  const missing = list.filter(c=>!(c.skip && got[c.skip])).map(c=>'- [ ] ' + c.ask);
+  const raw = "## Customer's words\n\n" + (subject + '\n\n' + body).trim().split('\n').map(l=>('> ' + l).trimEnd()).join('\n') +
+    '\n\n## Details\n\n' + facts.map(([k,v])=>'- **' + k + ':** ' + v).join('\n') +
+    (missing.length ? '\n\n## Not confirmed yet\n\n' + missing.join('\n') : '');
+  const title = redact(issueTitle(text)), desc = redact(raw);
+  return {title:title.text, description:desc.text, counts:desc.counts, priority:Number(r.priority[1])};
+}
+
+/* ---------- Linear hand-off: API ---------- */
+const Q = {
+  connect:`query TriageConnect {
+    teams(first: 250) { nodes { id key name } }
+    issueLabels(first: 250, filter: { or: [{ name: { eqIgnoreCase: "bug" } }, { name: { eqIgnoreCase: "feature" } }, { name: { eqIgnoreCase: "feature request" } }] }) {
+      nodes { id name isGroup team { id } }
+    }
+  }`,
+  search:`query TriageSearch($term: String!, $teamId: String) {
+    searchIssues(term: $term, teamId: $teamId, first: 5) { nodes { id identifier title url state { name } } }
+  }`,
+  create:`mutation TriageCreate($input: IssueCreateInput!) {
+    issueCreate(input: $input) { success issue { id identifier title url } }
+  }`,
+  comment:`mutation TriageComment($input: CommentCreateInput!) {
+    commentCreate(input: $input) { success comment { id url } }
+  }`
+};
+class LinearError extends Error {}
+function explainError(status, errors){
+  const x = (errors && errors[0]) || {}, ext = x.extensions || {};
+  const kind = String(ext.code || '') + ' ' + String(ext.type || '');
+  if (status === 401 || /authentication/i.test(kind)) return "Linear didn't accept that key. Check that it was copied in full and hasn't been revoked.";
+  if (status === 429 || /rate ?limited/i.test(kind)) return 'Linear is rate limiting this key. Wait a few minutes, then try again.';
+  if (status === 403 || /forbidden/i.test(kind)) return "This key doesn't have permission to do that. It may be read-only or limited to other teams.";
+  if (status >= 500) return 'Linear returned a server error (' + status + '). Check linearstatus.com, then try again.';
+  return 'Linear rejected the request: ' + (ext.userPresentableMessage || x.message || 'HTTP ' + status);
+}
+function linearApi(key){
+  return async (query, variables) => {
+    let res;
+    try {
+      res = await fetch(LINEAR_URL, {method:'POST', headers:{'Content-Type':'application/json', 'Authorization':key}, body:JSON.stringify({query, variables}), signal:AbortSignal.timeout(15000)});
+    } catch (err) {
+      const lost = err.name === 'TimeoutError' ? 'Linear took too long to answer.' : "Couldn't reach Linear. A network, VPN or browser extension may be blocking api.linear.app.";
+      throw new LinearError(lost + (/^\s*mutation/.test(query) ? ' Check Linear before you retry, in case it went through.' : ''));
+    }
+    const json = await res.json().catch(()=>null);
+    // GraphQL can answer 200 and still carry errors.
+    if (!res.ok || !json || (json.errors && json.errors.length)) throw new LinearError(explainError(res.status, json && json.errors));
+    return json.data;
+  };
+}
+// Pretend workspace for the demo. Makes no network requests.
+function demoApi(){
+  const issues = [
+    ['DEMO-12','Data export hangs and returns 502 on large workspaces','In Progress'],
+    ['DEMO-31','Bulk edit tags from the inbox','Backlog'],
+    ['DEMO-44','SSO login fails for Okta SAML users after certificate rotation','Todo'],
+    ['DEMO-52','Webhook retries ignore custom backoff','Backlog']
+  ].map(([identifier,title,state],i)=>({id:'demo-' + i, identifier, title, url:'', state:{name:state}}));
+  const words = s => new Set((s.toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter(w=>!['the','and','for','then','returns','down'].includes(w)));
+  return async (query, v) => {
+    await new Promise(r=>setTimeout(r, 200));
+    if (query === Q.connect) return {teams:{nodes:[{id:'demo-team', key:'DEMO', name:'Demo team'}]}, issueLabels:{nodes:[{id:'l1',name:'Bug',isGroup:false,team:null},{id:'l2',name:'Feature',isGroup:false,team:null}]}};
+    if (query === Q.search){
+      const want = words(v.term);
+      return {searchIssues:{nodes:issues.filter(i=>[...words(i.title)].filter(w=>want.has(w)).length >= 2)}};
+    }
+    if (query === Q.create){
+      const issue = {id:'demo-' + issues.length, identifier:'DEMO-' + (60 + issues.length), title:v.input.title, url:'', state:{name:'Triage'}};
+      issues.push(issue);
+      return {issueCreate:{success:true, issue}};
+    }
+    return {commentCreate:{success:true, comment:{id:'c', url:''}}};
+  };
+}
+function pickLabel(labels, type, teamId){
+  const re = type === 'bug' ? /^bug$/i : /^feature( request)?$/i;
+  const ok = labels.filter(l=>!l.isGroup && re.test(l.name));
+  return ok.find(l=>l.team && l.team.id === teamId) || ok.find(l=>!l.team) || null;
+}
+
+/* ---------- Linear hand-off: UI ---------- */
+const lin = {api:null, demo:false, labels:[], ticket:null, run:0, conn:0, busy:false, checked:false, done:false, titleDirty:false, bodyDirty:false, typeDirty:false, prioDirty:false};
+const safeLink = (url, text) => /^https:\/\/linear\.app\//.test(url || '') ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + '</a>' : esc(text);
+const finding = (cls, title, detail='') => '<div class="finding ' + cls + '"><div><b>' + title + '</b><span>' + detail + '</span></div></div>';
+function linButtons(){
+  $('linCheck').disabled = lin.busy || lin.done || !$('linTitle').value.trim();
+  $('linCreate').disabled = lin.busy || lin.done || !lin.checked || !$('linTitle').value.trim();
+  ['linConnect','linDemo','linTitle','linBody','linType','linPriority','linTeam'].forEach(id=>{ $(id).disabled = lin.busy; });
+  document.querySelectorAll('#linOut button').forEach(b=>{ b.disabled = lin.busy || lin.done; });
+}
+// Any change to what would be sent makes an earlier duplicate check, and any reply still in flight, stale.
+function linReset(){ lin.run++; lin.busy = lin.checked = lin.done = false; $('linOut').innerHTML = ''; linButtons(); }
+function linUpdate(r, text){
+  const tier = $('tier').value;
+  const changed = lin.ticket !== text + tier;
+  lin.ticket = text + tier;
+  const fit = ISSUE_CATS[r.category];
+  if (!lin.typeDirty) $('linType').value = fit || 'bug';
+  const issue = buildIssue(r, text, tier, $('linType').value);
+  if (!lin.titleDirty) $('linTitle').value = issue.title;
+  if (!lin.bodyDirty) $('linBody').value = issue.description;
+  if (!lin.prioDirty) $('linPriority').value = issue.priority;
+  $('linFit').innerHTML = fit ? '' : finding('warn', 'This probably isn\'t an engineering issue', esc(r.category) + ' tickets normally stay with ' + esc(r.team) + '. File it only if you found a bug or a product gap behind it.');
+  const c = Object.entries(issue.counts);
+  $('linRedacted').textContent = (c.length ? 'Removed before sharing: ' + c.map(([k,n])=>n + ' ' + k + (n > 1 ? 's' : '')).join(', ') + '. ' : '') + 'Names and anything unusual are not caught, so read it before you file.';
+  if (changed) linReset();
+}
+function linClear(){
+  lin.titleDirty = lin.bodyDirty = lin.typeDirty = lin.prioDirty = false; lin.ticket = null; linReset();
+}
+async function linCall(fn){
+  const run = ++lin.run;
+  lin.busy = true; linButtons();
+  try { await fn(()=>run === lin.run); }
+  catch (err) {
+    if (run === lin.run) $('linOut').innerHTML = finding('bad', "That didn't work", esc(err instanceof LinearError ? err.message : 'Unexpected error: ' + err.message));
+  } finally { if (run === lin.run){ lin.busy = false; linButtons(); } }
+}
+function linConnect(api, demo){
+  linReset();
+  const conn = ++lin.conn;
+  return linCall(async () => {
+    const d = await api(Q.connect);
+    if (conn !== lin.conn) return; // disconnected or switched meanwhile; editing the ticket doesn't cancel a connection
+    if (!d.teams.nodes.length) throw new LinearError("This key can't see any teams.");
+    Object.assign(lin, {api, demo, labels:d.issueLabels.nodes});
+    $('linTeam').innerHTML = d.teams.nodes.map(t=>'<option value="' + esc(t.id) + '">' + esc(t.name) + ' (' + esc(t.key) + ')</option>').join('');
+    $('linReady').hidden = false; $('linDisconnect').hidden = false;
+    $('linMode').textContent = demo ? 'demo, nothing is sent' : 'connected';
+    $('linMode').className = 'pill ' + (demo ? 'warn' : 'ok');
+  });
+}
+function linDisconnect(){
+  lin.conn++;
+  Object.assign(lin, {api:null, demo:false, labels:[]});
+  $('linKey').value = ''; $('linTeam').innerHTML = '';
+  $('linReady').hidden = true; $('linDisconnect').hidden = true;
+  $('linMode').textContent = 'not connected'; $('linMode').className = 'pill';
+  linReset();
+}
+function linCheck(){
+  return linCall(async current => {
+    const d = await lin.api(Q.search, {term:$('linTitle').value.trim(), teamId:$('linTeam').value});
+    if (!current()) return;
+    const found = d.searchIssues.nodes;
+    lin.checked = true;
+    $('linOut').innerHTML = found.length
+      ? '<p class="note" style="margin:0">Possible matches. If one is the same problem, add this customer to it instead of filing again.</p>' + found.map(i=>
+        '<div class="finding warn dupe"><div><b>' + safeLink(i.url, i.identifier + ' ' + i.title) + '</b><span>' + esc(i.state.name) + '</span></div><button data-issue="' + esc(i.id) + '" data-name="' + esc(i.identifier) + '">Add as comment</button></div>').join('')
+      : finding('ok', 'No likely duplicates found', 'Search can miss differently worded reports.');
+  });
+}
+function linCreate(){
+  return linCall(async current => {
+    const teamId = $('linTeam').value, type = $('linType').value;
+    const label = pickLabel(lin.labels, type, teamId);
+    const input = {teamId, title:$('linTitle').value.trim(), description:$('linBody').value, priority:Number($('linPriority').value)};
+    if (label) input.labelIds = [label.id];
+    const d = await lin.api(Q.create, {input});
+    if (!d.issueCreate.success || !d.issueCreate.issue) throw new LinearError("Linear didn't confirm the issue. Check Linear before you retry.");
+    if (!current()) { toast('Created ' + d.issueCreate.issue.identifier); return; }
+    lin.done = true;
+    const i = d.issueCreate.issue;
+    $('linOut').innerHTML = finding('ok', (lin.demo ? 'Demo: would have created ' : 'Created ') + safeLink(i.url, i.identifier + ' ' + i.title), label ? 'Labeled ' + esc(label.name) + '.' : 'No matching ' + (type === 'bug' ? 'Bug' : 'Feature') + ' label on this team, so none was added.');
+  });
+}
+function linComment(id, name){
+  return linCall(async current => {
+    const d = await lin.api(Q.comment, {input:{issueId:id, body:'Another customer report:\n\n' + $('linBody').value}});
+    if (!d.commentCreate.success) throw new LinearError("Linear didn't confirm the comment. Check Linear before you retry.");
+    if (!current()) { toast('Added to ' + name); return; }
+    lin.done = true;
+    $('linOut').innerHTML = finding('ok', (lin.demo ? 'Demo: would have added this report to ' : 'Added this report to ') + safeLink(d.commentCreate.comment.url, name));
+  });
+}
+function linInit(){
+  $('linTitle').addEventListener('input', ()=>{ lin.titleDirty = true; linReset(); });
+  $('linBody').addEventListener('input', ()=>{ lin.bodyDirty = true; if (lin.done) linReset(); });
+  $('linPriority').addEventListener('change', ()=>{ lin.prioDirty = true; });
+  $('linType').addEventListener('change', ()=>{ lin.typeDirty = true; analyze(); });
+  $('linTeam').addEventListener('change', linReset);
+  $('linKeyForm').addEventListener('submit', e=>{
+    e.preventDefault();
+    const key = $('linKey').value.trim();
+    if (!key){ toast('Paste a Linear API key first'); return; }
+    $('linKey').value = '';
+    linDisconnect();
+    linConnect(linearApi(key), false);
+  });
+  $('linDemo').addEventListener('click', ()=>{ linDisconnect(); linConnect(demoApi(), true); });
+  $('linDisconnect').addEventListener('click', linDisconnect);
+  $('linCheck').addEventListener('click', linCheck);
+  $('linCreate').addEventListener('click', linCreate);
+  $('linOut').addEventListener('click', e=>{
+    const b = e.target.closest('button[data-issue]');
+    if (b) linComment(b.dataset.issue, b.dataset.name);
+  });
+  $('linCopy').addEventListener('click', async ()=>{
+    try { await navigator.clipboard.writeText('# ' + $('linTitle').value + '\n\n' + $('linBody').value); toast('Issue copied as Markdown'); }
+    catch (err) { $('linBody').focus(); $('linBody').select(); toast('Copy failed. Press Ctrl/Cmd+C to copy the description'); }
+  });
+}
+
 /* ---------- wiring ---------- */
 let debounceTimer = null, replyDirty = false, sampleIdx = -1;
 function analyze(){
   const text = $('ticket').value.trim();
-  if (!text){ showEmpty(); return; }
-  render(triage(text, $('tier').value));
+  if (!text){ showEmpty(); linClear(); return; }
+  const r = triage(text, $('tier').value);
+  render(r);
+  linUpdate(r, text);
 }
 function toast(msg){
   const t = $('toast');
@@ -470,6 +759,7 @@ function loadSample(i){
   $('ticket').value = s.text;
   $('tier').value = s.tier;
   replyDirty = false;
+  linClear();
   document.querySelectorAll('#chips button').forEach((b,j)=>b.classList.toggle('on', j===i));
   analyze();
 }
@@ -514,8 +804,10 @@ function init(){
     replyDirty = false; sampleIdx = -1;
     document.querySelectorAll('#chips button').forEach(b=>b.classList.remove('on'));
     showEmpty();
+    linClear();
     $('ticket').focus();
   });
+  linInit();
   if (location.hash === '#sample') loadSample(0);
 }
 init();
