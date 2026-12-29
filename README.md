@@ -1,6 +1,6 @@
 # Ticket Triage Helper
 
-A single-file, rule-based triage tool for customer support tickets. Paste a ticket, pick the customer's plan tier, and get a category, priority, extracted entities, suggested routing, a "what to ask next" checklist, and an editable draft reply — all computed in plain JavaScript, in your browser. No AI and no build step. It can also turn the ticket into a Linear issue; nothing leaves the page unless you connect Linear.
+A single-file, keyboard-first triage inbox for customer support tickets, with rule-based sorting. Paste a ticket, pick the customer's plan tier, and get a category, priority, extracted entities, suggested routing, a "what to ask next" checklist, and an editable draft reply — all computed in plain JavaScript, in your browser. No AI and no build step. It can also turn the ticket into a Linear issue; nothing leaves the page unless you connect Linear.
 
 **Live demo:** https://rajprasad19.github.io/ticket-triage/
 
@@ -18,8 +18,23 @@ Built by [Raj Prasad](https://github.com/rajprasad19) as a portfolio project.
 - **Category-specific checklist** of what to ask the customer for (IdP + HAR for SSO, repro steps for bugs, invoice ID + card last 4 for billing, …). The draft reply asks in second person and skips anything the ticket already provided (invoice IDs, dates, error codes).
 - **Draft reply** built from per-category templates, personalized with the customer's first name and any extracted IDs, signed generically ("Best, [Your name]"). Editable, with one-click copy and a toast.
 - **Hand-off to Linear** — builds a bug or feature request with the customer's own words, the details found in the ticket and what's still unconfirmed. Searches the team for duplicates before it lets you file, and can add the report to an existing issue as a comment instead. See [Linear hand-off](#linear-hand-off).
-- **5 realistic sample tickets** (Enterprise SSO outage, Pro double charge, export 502, feature request, polite how-to). Loading a sample runs the analysis immediately; `#sample` in the URL auto-loads the first one.
-- Live analysis as you type (~250ms debounce), dark theme, responsive from 1280px down to 375px.
+- **5 realistic sample tickets** loaded into the queue (Enterprise SSO outage, Pro double charge, export 502, feature request, polite how-to).
+- Re-sorts as you edit a ticket. Works from desktop down to phone width.
+
+## Triage inbox
+
+Tickets sit in a queue sorted by priority, and each one gets one of four decisions. The actions and shortcuts follow [Linear's Triage](https://linear.app/docs/triage), so the workflow is familiar to teams that use it. This project isn't affiliated with Linear.
+
+| Key | Action | What happens |
+| --- | --- | --- |
+| `1` | Accept | Searches Linear for duplicates, then lets you create the issue |
+| `2` | Decline | Keeps the ticket in support. Nothing is sent to Linear |
+| `3` | Duplicate | Finds the existing issue and adds this report as a comment |
+| `H` | Snooze | Takes the ticket out of the queue until you bring it back |
+| `J` / `K` | Move | Next or previous ticket |
+| `C` | New | Paste in a new ticket |
+
+After a ticket is filed, the draft reply tells the customer it was passed on. The queue lives in memory, so reloading the page resets it.
 
 ## How the rules work
 
@@ -33,14 +48,14 @@ Everything is deterministic and inspectable — the signal list in the output sh
 
 ## Linear hand-off
 
-1. Load a ticket and check the issue it drafted. Emails, phone numbers, card numbers and common API keys or tokens are removed. **Names and anything unusual are not**, so read it before you file.
-2. Click **Try with demo workspace** to see the flow with made-up data and no network requests, or paste a [Linear personal API key](https://linear.app/developers/graphql) to use your own.
-3. **Check for duplicates.** Creating an issue stays locked until you do, and changing the title locks it again.
-4. Create the issue, or add the report to a match as a comment.
+1. Pick a ticket and check the drafted title and description. Emails, phone numbers, card numbers and common API keys or tokens are removed. **Names and anything unusual are not**, so read it before you file.
+2. Press `1`. Try the demo workspace, which uses made-up data and makes no network requests, or enter a [Linear personal API key](https://linear.app/developers/graphql) to use your own.
+3. Look through the possible duplicates. Changing the title or team means searching again.
+4. Create the issue, or mark the ticket as a duplicate of a match.
 
 The API key is held in memory, sent only to `api.linear.app`, and gone when the page is reloaded. Use a key limited to a test team if you can. P1–P4 maps to Linear's Urgent, High, Medium and Low. A Bug or Feature label is added if the team has one.
 
-Billing, how-to, account and security tickets show a warning first, because they rarely belong in an engineering queue.
+Accepting a billing, how-to, account or security ticket shows a warning, because they rarely belong in an engineering queue.
 
 ## Tests
 
