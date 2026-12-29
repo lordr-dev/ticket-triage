@@ -50,6 +50,8 @@ def main():
         ok("> Hi, I'm Priya" in body and "**HTTP codes:** 502" in body and "#48213" in body, "customer's words and details carried over")
         ok("Steps to reproduce" in body and "Console / network errors" not in body, "only unanswered questions are listed")
         ok(pg.input_value("#linType") == "bug" and not calls, "bug by default, no requests before connecting")
+        ok(pg.input_value("#linPriority") == "3", "failed export is Medium, not Low")
+        pg.click('#chips button[data-i="4"]'); ok(pg.inner_text("#outPill").lower() == "p4", "how-to about failed deliveries stays Low")
         sample(pg, 0); ok(pg.input_value("#linTitle") == "SSO login down for entire company" and pg.input_value("#linPriority") == "1", "URGENT prefix dropped, P1 becomes Urgent")
         sample(pg, 3); ok(pg.input_value("#linTitle") == "Bulk tag editing" and pg.input_value("#linType") == "feature", "feature request typed correctly")
         sample(pg, 1); ok("probably isn't an engineering issue" in pg.inner_text("#linFit"), "billing ticket warns before filing")

@@ -233,6 +233,8 @@ const SIGNALS = [
   {id:'outage', cls:'bad', w:4, label:'Outage language', re:/\b(down|outage|offline|can'?t access|all users|nobody can|production|entire company)\b/gi},
   {id:'security', cls:'bad', w:4, label:'Security concern', re:/\b(breach|compromised|unauthorized|phishing|hacked|malware|account takeover|logged in from|someone (?:else )?(?:logged|signed) in|changed my (?:email|password)|didn['’]?t make this change)\b/gi},
   {id:'money', cls:'warn', w:2, label:'Money at stake', re:/\b(charged twice|double charge|refund|overcharged|billing error|losing (?:sales|money|revenue|customers)|lost (?:sales|revenue)|can'?t (?:check ?out|pay|take payments))\b/gi},
+  // something that should work doesn't. "failed" is left out on purpose: how-to questions use it ("retry failed deliveries")
+  {id:'broken', cls:'warn', w:2, label:'Broken functionality', re:/\b(fails|failing|hangs|hanging|crash(?:es|ed|ing)|not working|(?:doesn|isn)['’]?t work(?:ing)?|stopped working|returns? (?:an? )?5\d{2}|50[0234] (?:error|bad gateway|gateway timeout|internal server error|service unavailable))\b/gi},
   {id:'urgency', cls:'warn', w:1, label:'Urgency / deadline', re:/\b(asap|urgent|urgently|immediately|deadline|today|right now|time[- ]sensitive)\b/gi},
   {id:'frustration', cls:'warn', w:1, label:'Frustration', re:/(!!!|\bunacceptable\b|\bthird time\b|\bsecond time\b|\bfrustrated\b|\bfurious\b|\bterrible\b)/gi}
 ];
