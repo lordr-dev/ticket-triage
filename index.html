@@ -253,7 +253,8 @@ const CHECKLISTS = {
     {ask:'Amount of the charge', reply:'The amount of the charge', skip:'amount'}],
   'Login / SSO':[
     {ask:'Identity provider (Okta, Azure AD, etc.)', reply:'Your identity provider (Okta, Azure AD, etc.)', skip:'idp'},
-    {ask:'Exact timestamp of a failed attempt, with timezone', reply:'The exact timestamp of a failed attempt, with timezone', skip:'when'},
+    {ask:'Exact time of a failed attempt', reply:'The exact time of a failed attempt', skip:'when'},
+    {ask:'Their timezone', reply:'Your timezone', skip:'tz'},
     {ask:'Browser + version (or mobile app version)', reply:'Your browser + version (or mobile app version)', skip:'browser'},
     {ask:'HAR file of the failed login flow', reply:'A HAR file of the failed login flow, if you can capture one', skip:'har'},
     {ask:'Which users are affected — all or a subset', reply:'Which users are affected — all or a subset', skip:'scope'}],
@@ -263,7 +264,8 @@ const CHECKLISTS = {
     {ask:'Console / network errors', reply:'Any console / network errors you see', skip:'code'},
     {ask:'HAR file if requests are involved', reply:'A HAR file if requests are involved', skip:'har'}],
   'Outage':[
-    {ask:'When it started, with timezone', reply:'When it started, with timezone', skip:'when'},
+    {ask:'When it started', reply:'When it started', skip:'when'},
+    {ask:'Their timezone', reply:'Your timezone', skip:'tz'},
     {ask:'Scope: all users or a subset', reply:'Whether all users or just a subset are affected', skip:'scope'},
     {ask:'What they see — error text or screenshot', reply:'What you see — error text or a screenshot', skip:'seen'},
     {ask:'Any recent changes on their side', reply:'Any recent changes on your side'}],
@@ -349,6 +351,8 @@ const SHOT_RE = /\b(?:attached|attaching|here['’]?s|here is|here are)\b[^.\n]{
 const GIVEN = {
   id:(t,e)=>e.ids.length, when:(t,e)=>e.when.length, code:(t,e)=>e.codes.length || e.errors.length, email:(t,e)=>e.emails.length,
   card:t=>/\bend(?:ing|s)(?:\s+(?:in|with))?\s*:?\s*\d{4}\b|\blast (?:4|four)\b\D{0,20}\d{4}\b|[*x•]{2,}[\s-]?\d{4}\b/i.test(t),
+  // two-letter zones only count straight after a time, so "PT" or "ET" elsewhere isn't a match
+  tz:t=>/\b(?:UTC|GMT|[ECMP][SD]T|CES?T|BST|IST|AE[SD]T|JST)\b|\d\s*(?:[ap]m\s*)?[ECMP]T\b/.test(t) || /\b(?:eastern|central|mountain|pacific)(?: standard| daylight)? time\b/i.test(t),
   amount:t=>/[$€£]\s?\d|\b\d+(?:\.\d{2})?\s?(?:usd|eur|gbp|dollars|euros|pounds)\b/i.test(t),
   idp:t=>/\b(?:okta|azure ad|entra|onelogin|ping ?(?:identity|federate|one)|auth0|jumpcloud|google workspace|adfs|keycloak)\b/i.test(t),
   browser:t=>/\b(?:chrome|firefox|safari|edge|brave|opera)\s*(?:version\s*|v)?\d+|\bapp (?:version\s*|v)\d/i.test(t),

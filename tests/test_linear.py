@@ -76,6 +76,9 @@ def main():
         sample(pg, 1); ok("Nothing" in ask(pg) and "could you send over" not in pg.input_value("#reply"), "billing: invoice, card, date and amount all given, so nothing to ask")
         sample(pg, 0); ok("Identity provider" not in ask(pg) and "Which users" not in ask(pg) and "Browser" in ask(pg), "SSO: provider and scope given, browser still asked")
         ok("Your browser" in pg.input_value("#reply") and "Your identity provider" not in pg.input_value("#reply") and "Identity provider" not in pg.input_value("#linBody"), "reply and issue agree with the list")
+        ok("timezone" in ask(pg) and "Exact time" not in ask(pg) and "Your timezone" in pg.input_value("#reply"), "9am with no timezone: the time is given, the timezone is still asked")
+        for text, given in [("SSO login fails since 9am PT", True), ("SSO login fails since 14:00 UTC", True), ("SSO login fails since 9am Pacific time", True), ("SSO login fails since 9am, says IT", False)]:
+            paste(pg, text); ok(("timezone" not in ask(pg)) == given, f"timezone {'found' if given else 'not found'}: {text}")
         sample(pg, 3); ok("handle it today" not in ask(pg), "feature: current workaround given")
         sample(pg, 4); ok("tried so far" not in ask(pg), "how-to: what they tried given")
         paste(pg, "I was charged twice on 11/14, please refund me")
