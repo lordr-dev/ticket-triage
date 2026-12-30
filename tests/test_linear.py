@@ -37,13 +37,19 @@ def main():
             pg.route("https://api.linear.app/**", handle)
             pg.goto(PAGE); calls.clear(); mode["v"] = "ok"
             return pg
-        def sample(pg, i): pg.click(f'#chips button[data-i="{i}"]')
-        def connect(pg): pg.fill("#linKey", KEY); pg.click("#linConnect"); pg.wait_for_selector("#linTeam option", state="attached")
-        out = lambda pg: pg.inner_text("#linOut")
+        def sample(pg, i): pg.click(f'#queue [data-id="{i + 1}"]')
+        def connect(pg):
+            pg.click("#linOpen"); pg.fill("#linKey", KEY); pg.press("#linKey", "Enter"); pg.wait_for_selector("#linTeamRow:not([hidden])")
+        def accept(pg): pg.click("#actAccept"); pg.wait_for_selector("#linCreate")
+        def paste(pg, text): pg.click("#newBtn"); pg.fill("#ticket", text); pg.wait_for_timeout(300)
+        out = lambda pg: pg.inner_text("#panel")
+        row = lambda pg, i: pg.inner_text(f'#queue [data-id="{i + 1}"]')
+        made = lambda: [c[0]["variables"]["input"] for c in calls if "TriageCreate" in c[0]["query"]]
         n = 0
         def ok(cond, name):
             nonlocal n; assert cond, "FAILED: " + name; n += 1; print("ok ", name)
 
+        # Drafting
         pg = fresh(); sample(pg, 2)
         ok(pg.input_value("#linTitle") == "Data export hangs, then returns 502", "title comes from the subject")
         body = pg.input_value("#linBody")
@@ -51,42 +57,54 @@ def main():
         ok("Steps to reproduce" in body and "Console / network errors" not in body, "only unanswered questions are listed")
         ok(pg.input_value("#linType") == "bug" and not calls, "bug by default, no requests before connecting")
         ok(pg.input_value("#linPriority") == "3", "failed export is Medium, not Low")
-        pg.click('#chips button[data-i="4"]'); ok(pg.inner_text("#outPill").lower() == "p4", "how-to about failed deliveries stays Low")
+        sample(pg, 4); ok(pg.input_value("#linPriority") == "4", "how-to about failed deliveries stays Low")
         sample(pg, 0); ok(pg.input_value("#linTitle") == "SSO login down for entire company" and pg.input_value("#linPriority") == "1", "URGENT prefix dropped, P1 becomes Urgent")
         sample(pg, 3); ok(pg.input_value("#linTitle") == "Bulk tag editing" and pg.input_value("#linType") == "feature", "feature request typed correctly")
-        sample(pg, 1); ok("probably isn't an engineering issue" in pg.inner_text("#linFit"), "billing ticket warns before filing")
-
-        pg.fill("#ticket", "Subject: Error for a@b.co\n\nError on save. Card 4242 4242 4242 4242, call (916) 555-0100, key sk_live_abcdefgh1234, mail a@b.co. Order #48213"); pg.wait_for_timeout(350)
+        paste(pg, "Subject: Error for a@b.co\n\nError on save. Card 4242 4242 4242 4242, call (916) 555-0100, key sk_live_abcdefgh1234, mail a@b.co. Order #48213")
         t = pg.input_value("#linTitle") + pg.input_value("#linBody")
         ok(not any(x in t for x in ["a@b.co", "4242", "555-0100", "sk_live"]) and "#48213" in t, "contact details, cards and keys removed; order ID kept")
+        paste(pg, "<img src=x onerror=alert(1)> is broken"); ok(pg.locator("#app img").count() == 0, "ticket HTML is escaped")
 
+        # Queue and keyboard
+        pg = fresh()
+        ok(pg.inner_text("#count") == "5" and "SSO login" in pg.inner_text("#queue .item >> nth=0"), "queue sorted by priority")
+        pg.keyboard.press("j"); ok(pg.inner_text("#tid") == "T-2", "J moves down"); pg.keyboard.press("k"); ok(pg.inner_text("#tid") == "T-1", "K moves up")
+        pg.keyboard.press("j"); pg.keyboard.press("2"); ok("Kept in support" in row(pg, 1) and pg.inner_text("#count") == "4" and not calls, "2 declines and sends nothing")
+        pg.click('[data-do="reopen"]'); ok(pg.inner_text("#count") == "5", "declined ticket can return to triage")
+        pg.keyboard.press("h"); ok("Snoozed" in pg.inner_text("#queue") and pg.inner_text("#tid") == "T-3", "H snoozes and moves on")
+        pg.click("#linTitle"); pg.keyboard.type("2hj1"); ok(pg.inner_text("#count") == "4" and "2hj1" in pg.input_value("#linTitle"), "typing in a field doesn't trigger shortcuts")
+        sample(pg, 0); sample(pg, 2); ok("2hj1" in pg.input_value("#linTitle"), "edits stay with their ticket")
+
+        # Linear
         pg = fresh(); sample(pg, 2); connect(pg)
-        ok(calls[0][1]["authorization"] == KEY and pg.input_value("#linKey") == "", "raw key in header, field cleared")
-        ok(KEY not in pg.evaluate("JSON.stringify([{...localStorage},{...sessionStorage},document.cookie,location.href,document.documentElement.outerHTML])"), "key not stored in the page, URL, cookies or storage")
-        ok(pg.is_disabled("#linCreate"), "create locked until duplicates are checked")
-        pg.click("#linCheck"); pg.wait_for_selector("#linOut button")
-        ok(pg.locator("#linOut img").count() == 0 and pg.locator("#linOut a").count() == 0, "hostile title escaped, javascript: link dropped")
-        pg.fill("#linTitle", "Changed"); ok(pg.is_disabled("#linCreate"), "editing the title requires a new check")
-        pg.click("#linCheck"); pg.wait_for_selector("#linOut button"); pg.dblclick("#linCreate"); pg.wait_for_selector("#linOut a")
-        made = [c[0]["variables"]["input"] for c in calls if "TriageCreate" in c[0]["query"]]
-        ok(len(made) == 1 and made[0]["labelIds"] == ["tb"] and made[0]["teamId"] == "t1" and made[0]["priority"] in (1, 2, 3, 4), "double-click files once, team label preferred")
-        ok("ENG-9" in out(pg) and pg.is_disabled("#linCreate"), "links the new issue and locks")
-        sample(pg, 3); pg.click("#linCheck"); pg.wait_for_selector("#linOut button"); pg.click("#linOut button"); pg.wait_for_selector("#linOut a")
-        ok(calls[-1][0]["variables"]["input"]["issueId"] == "u1" and "ENG-7" in out(pg), "adds a report to an existing issue")
-        sample(pg, 2); dupes["v"] = []; pg.click("#linCheck"); pg.wait_for_selector("#linOut .finding.ok"); ok("No likely duplicates" in out(pg), "no-match message"); 
-
+        ok(calls[0][1]["authorization"] == KEY, "raw key in the header")
+        ok(KEY not in pg.evaluate("JSON.stringify([{...localStorage},{...sessionStorage},document.cookie,location.href,document.documentElement.outerHTML,[...document.querySelectorAll('input,textarea')].map(e=>e.value)])"), "key not left in the page, URL, cookies or storage")
+        pg.keyboard.press("Escape"); pg.evaluate("document.activeElement.blur()"); pg.keyboard.press("1"); pg.wait_for_selector("#linCreate")
+        ok(not made(), "1 searches for duplicates before anything is filed")
+        ok(pg.locator("#panel img").count() == 0 and pg.locator("#panel a").count() == 0, "hostile title escaped, javascript: link dropped")
+        pg.fill("#linTitle", "Changed"); ok(pg.locator("#linCreate").count() == 0, "editing the title requires a new search")
+        accept(pg); pg.select_option("#linTeam", "t2"); ok(pg.locator("#linCreate").count() == 0, "changing team requires a new search")
+        pg.select_option("#linTeam", "t1"); accept(pg); pg.evaluate("const b=document.getElementById('linCreate'); b.click(); b.click()"); pg.wait_for_selector("#panel a")
+        ok(len(made()) == 1 and made()[0]["labelIds"] == ["tb"] and made()[0]["teamId"] == "t1" and made()[0]["priority"] == 3, "double-click files once, team label preferred")
+        ok("ENG-9" in out(pg) and pg.is_hidden("#actions") and "Accepted" in row(pg, 2), "accepted ticket links its issue and locks")
+        ok("passed this to our engineering team" in pg.input_value("#reply"), "reply tells the customer it was passed on")
+        sample(pg, 1); accept(pg); ok("normally stay with Billing" in out(pg), "billing ticket warns before filing"); pg.click('[data-do="cancel"]')
+        sample(pg, 3); pg.click("#actDupe"); pg.click("#panel [data-issue]"); pg.wait_for_selector("#panel a")
+        ok(calls[-1][0]["variables"]["input"]["issueId"] == "u1" and "Duplicate" in row(pg, 3), "duplicate adds a comment to the existing issue")
+        dupes["v"] = []; sample(pg, 0); accept(pg); ok("No likely duplicates" in out(pg), "no-match message")
         for m, want in [("limit", "rate limiting"), ("err200", "Title too long"), ("drop", "Check Linear before you retry")]:
-            mode["v"] = m; pg.click("#linCreate"); pg.wait_for_selector("#linOut .finding.bad"); ok(want in out(pg), f"error explained: {m}")
-        pg = fresh(); sample(pg, 2); pg.evaluate("document.getElementById('linDemo').click(); loadSample(0)"); pg.wait_for_selector("#linReady:not([hidden])"); ok(True, "changing ticket mid-connect still connects")
-        pg = fresh(); sample(pg, 2); mode["v"] = "auth"; pg.fill("#linKey", "bad"); pg.click("#linConnect"); pg.wait_for_selector("#linOut .finding.bad")
-        ok("didn't accept that key" in out(pg) and pg.is_hidden("#linReady"), "bad key explained")
+            mode["v"] = m; pg.click("#linCreate"); pg.wait_for_selector("#panel .err"); ok(want in out(pg), f"error explained: {m}")
+            mode["v"] = "ok"; pg.click('#panel [data-do="accept"]'); pg.wait_for_selector("#linCreate")
+        pg.click("#linDisconnect"); ok(pg.is_hidden("#linTeamRow") and pg.locator("#linCreate").count() == 0, "disconnect clears the pending issue")
+        pg = fresh(); mode["v"] = "auth"; pg.click("#linOpen"); pg.fill("#linKey", "bad"); pg.press("#linKey", "Enter"); pg.wait_for_selector("#panel .err")
+        ok("didn't accept that key" in out(pg) and pg.is_visible("#linOpen"), "bad key explained")
 
-        pg = fresh(); sample(pg, 2); pg.click("#linDemo"); pg.wait_for_selector("#linReady:not([hidden])"); pg.click("#linCheck"); pg.wait_for_selector("#linOut button")
+        # Demo
+        pg = fresh(); sample(pg, 2); pg.keyboard.press("1"); pg.click("#linDemo"); pg.wait_for_selector("#panel .match")
         ok("DEMO-12" in out(pg) and not calls, "demo finds the export duplicate with no network calls")
-        sample(pg, 0); pg.click("#linCheck"); pg.wait_for_selector("#linOut button"); ok("DEMO-44" in out(pg), "demo finds the SSO duplicate")
-        pg.click("#linCreate"); pg.wait_for_selector("#linOut .finding.ok"); ok("would have created" in out(pg), "demo never claims a real issue")
-        for w in (1280, 375):
-            pg.set_viewport_size({"width": w, "height": 900}); ok(pg.evaluate("document.documentElement.scrollWidth<=innerWidth"), f"no sideways scroll at {w}px")
+        pg.click("#linCreate"); pg.wait_for_selector("text=would have created"); ok(not calls, "demo never claims a real issue")
+        for w in (1360, 1000, 375):
+            pg.set_viewport_size({"width": w, "height": 800}); ok(pg.evaluate("document.documentElement.scrollWidth<=innerWidth"), f"no sideways scroll at {w}px")
         ok(not errors, f"no page errors {errors}")
         print(f"\n{n} checks passed"); b.close()
 
