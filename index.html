@@ -162,6 +162,7 @@ mark.m-bad{border-color:var(--bad)}mark.m-warn{border-color:var(--warn)}mark.m-i
         <ul class="why" id="why"></ul>
         <h2>Ask the customer for</h2>
         <ul class="ask" id="ask"></ul>
+        <p class="note" id="askGiven" hidden></p>
         <h2>Reply to customer</h2>
         <textarea id="reply" aria-label="Reply to customer"></textarea>
         <div class="btns"><button id="copyReply">Copy reply</button></div>
@@ -242,48 +243,51 @@ const TAKEOVER_RE = /\b(breach|compromised|hacked|account takeover|logged in fro
 const SLA = {P1:'1 hour', P2:'4 hours', P3:'1 business day', P4:'3 business days'};
 
 /* ---------- checklists & reply openers per category ---------- */
-/* ask = internal wording; reply = customer-facing (second person); skip = drop from reply when that entity was already extracted */
+/* ask = internal wording; reply = customer-facing (second person); skip = the GIVEN check that means the ticket already answers it */
 const CHECKLISTS = {
   'Billing':[
     {ask:'Invoice ID (e.g. INV-12345)', reply:'The invoice ID (e.g. INV-12345)', skip:'id'},
-    {ask:'Last 4 digits of the card', reply:'The last 4 digits of the card used'},
-    {ask:'Date and amount of the charge', reply:'The date and amount of the charge', skip:'when'}],
+    {ask:'Last 4 digits of the card', reply:'The last 4 digits of the card used', skip:'card'},
+    {ask:'Date of the charge', reply:'The date of the charge', skip:'when'},
+    {ask:'Amount of the charge', reply:'The amount of the charge', skip:'amount'}],
   'Login / SSO':[
-    {ask:'Identity provider (Okta, Azure AD, etc.)', reply:'Your identity provider (Okta, Azure AD, etc.)'},
+    {ask:'Identity provider (Okta, Azure AD, etc.)', reply:'Your identity provider (Okta, Azure AD, etc.)', skip:'idp'},
     {ask:'Exact timestamp of a failed attempt, with timezone', reply:'The exact timestamp of a failed attempt, with timezone', skip:'when'},
-    {ask:'Browser + version (or mobile app version)', reply:'Your browser + version (or mobile app version)'},
-    {ask:'HAR file of the failed login flow', reply:'A HAR file of the failed login flow, if you can capture one'},
-    {ask:'Which users are affected — all or a subset', reply:'Which users are affected — all or a subset'}],
+    {ask:'Browser + version (or mobile app version)', reply:'Your browser + version (or mobile app version)', skip:'browser'},
+    {ask:'HAR file of the failed login flow', reply:'A HAR file of the failed login flow, if you can capture one', skip:'har'},
+    {ask:'Which users are affected — all or a subset', reply:'Which users are affected — all or a subset', skip:'scope'}],
   'Bug / Error':[
-    {ask:'Steps to reproduce', reply:'Steps to reproduce the issue'},
-    {ask:'Screenshot or screen recording', reply:'A screenshot or screen recording'},
+    {ask:'Steps to reproduce', reply:'Steps to reproduce the issue', skip:'steps'},
+    {ask:'Screenshot or screen recording', reply:'A screenshot or screen recording', skip:'shot'},
     {ask:'Console / network errors', reply:'Any console / network errors you see', skip:'code'},
-    {ask:'HAR file if requests are involved', reply:'A HAR file if requests are involved'}],
+    {ask:'HAR file if requests are involved', reply:'A HAR file if requests are involved', skip:'har'}],
   'Outage':[
     {ask:'When it started, with timezone', reply:'When it started, with timezone', skip:'when'},
-    {ask:'Scope: all users or a subset', reply:'Whether all users or just a subset are affected'},
-    {ask:'What they see — error text or screenshot', reply:'What you see — error text or a screenshot'},
+    {ask:'Scope: all users or a subset', reply:'Whether all users or just a subset are affected', skip:'scope'},
+    {ask:'What they see — error text or screenshot', reply:'What you see — error text or a screenshot', skip:'seen'},
     {ask:'Any recent changes on their side', reply:'Any recent changes on your side'}],
   'Data / Export':[
     {ask:'Export / job ID or reference', reply:'The export / job ID or reference', skip:'id'},
-    {ask:'Data range and format (CSV, JSON, …)', reply:'The data range and format (CSV, JSON, …)'},
+    {ask:'Data range', reply:'The data range'},
+    {ask:'Format (CSV, JSON, …)', reply:'The format (CSV, JSON, …)', skip:'format'},
     {ask:'When it started and how long it ran', reply:'When it started and how long it ran', skip:'when'},
     {ask:'Any error code shown', reply:'Any error code shown', skip:'code'}],
   'Feature request':[
     {ask:'The workflow they want to improve', reply:'The workflow you want to improve'},
-    {ask:'How they handle it today', reply:'How you handle it today'},
+    {ask:'How they handle it today', reply:'How you handle it today', skip:'workaround'},
     {ask:'How many users it affects and how often', reply:'How many users it affects and how often'}],
   'How-to':[
     {ask:'What they are trying to accomplish', reply:'What you are trying to accomplish'},
-    {ask:'What they have tried so far', reply:'What you have tried so far'},
+    {ask:'What they have tried so far', reply:'What you have tried so far', skip:'tried'},
     {ask:'Their plan / workspace context', reply:'Your plan / workspace context'}],
   'Account / Cancellation':[
-    {ask:'Account email and workspace', reply:'Your account email and workspace'},
+    {ask:'Account email', reply:'Your account email', skip:'email'},
+    {ask:'Workspace name', reply:'Your workspace name'},
     {ask:'Whether they want their data exported first', reply:"Whether you'd like your data exported first"},
     {ask:'Effective date (and reason, if they want to share)', reply:'The effective date (and reason, if you want to share)'}],
   'Security':[
     {ask:'When they first noticed it', reply:'When you first noticed it', skip:'when'},
-    {ask:'Whether they can still log in', reply:'Whether you can still log in'},
+    {ask:'Whether they can still log in', reply:'Whether you can still log in', skip:'access'},
     {ask:'Recent emails about password or email changes', reply:'Any recent emails about password or email changes'},
     {ask:'Whether they use the same password elsewhere', reply:'Whether you use the same password on other sites'}]
 };
@@ -318,7 +322,7 @@ function extractEntities(text){
   const emails = uniq(allMatches(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, text).map(m=>m.text));
   const urls = uniq(allMatches(/https?:\/\/[^\s<>"')\]]+/gi, text).map(m=>m.text.replace(/[.,;]+$/,'')));
   const ids = uniq(allMatches(/\bINV-\d+\b|\bORD-\d+\b|#\d{3,}\b|\b(?:in|ch|pi|sub|cus)_[A-Za-z0-9]{6,}\b/g, text).map(m=>m.text));
-  const codes = uniq(allMatches(/\b[45]\d{2}\b(?!\s*(?:users|people|seats|accounts|employees|records|rows|items|tickets|customers))/gi, text).map(m=>m.text));
+  const codes = uniq(allMatches(/(?<![$€£]\s?)\b[45]\d{2}\b(?!\s*(?:users|people|seats|accounts|employees|records|rows|items|tickets|customers))/gi, text).map(m=>m.text));
   const errs = [];
   allMatches(/["“']([^"”'\n]{4,120}?(?:error|failed|timeout|timed out|denied|invalid|exception)[^"”'\n]{0,60})["”']/gi, text)
     .forEach(m=>errs.push(m.text.slice(1,-1)));
@@ -333,6 +337,33 @@ function extractEntities(text){
     ...allMatches(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, text)
   ].map(m=>m.text));
   return {emails, urls, ids, codes, errors:uniq(errs), when};
+}
+
+/* ---------- what the ticket already answers ---------- */
+// Asking twice is annoying, but silently dropping a question is worse, so each check only passes on a clear answer.
+const NEGATED = /(?:n['’]t|\b(?:not|no|without|cannot|unable|never))\b[^.!?\n]*$/i;
+// true when the ticket says it outright, not "I can't get a HAR file"
+const says = (re, text) => allMatches(re, text).some(m=>!NEGATED.test(text.slice(0, m.start)) && !NEGATED.test(m.text));
+const SHOT_RE = /\b(?:attached|attaching|here['’]?s|here is|here are)\b[^.\n]{0,40}\b(?:screenshots?|recording|video)\b|\b(?:screenshots?|recording|video)\b[^.\n]{0,20}\battached\b|https?:\/\/(?:www\.)?loom\.com\/\S+/gi;
+const GIVEN = {
+  id:(t,e)=>e.ids.length, when:(t,e)=>e.when.length, code:(t,e)=>e.codes.length || e.errors.length, email:(t,e)=>e.emails.length,
+  card:t=>/\bend(?:ing|s)(?:\s+(?:in|with))?\s*:?\s*\d{4}\b|\blast (?:4|four)\b\D{0,20}\d{4}\b|[*x•]{2,}[\s-]?\d{4}\b/i.test(t),
+  amount:t=>/[$€£]\s?\d|\b\d+(?:\.\d{2})?\s?(?:usd|eur|gbp|dollars|euros|pounds)\b/i.test(t),
+  idp:t=>/\b(?:okta|azure ad|entra|onelogin|ping ?(?:identity|federate|one)|auth0|jumpcloud|google workspace|adfs|keycloak)\b/i.test(t),
+  browser:t=>/\b(?:chrome|firefox|safari|edge|brave|opera)\s*(?:version\s*|v)?\d+|\bapp (?:version\s*|v)\d/i.test(t),
+  scope:t=>/\b(?:all|none|some|most|half) (?:of )?(?:our |the |my )?(?:\d+ )?(?:users|people|employees|staff|customers|team ?mates)\b|\b(?:entire|whole) (?:company|team|org|organi[sz]ation|office)\b|\bnobody can\b|\bno one can\b|\beveryone (?:is|can['’]?t|cannot|gets|sees)\b|\b(?:only|just) (?:me|one user)\b/i.test(t),
+  format:t=>/\b(?:csv|json|xlsx?|excel|pdf|xml|parquet)\b/i.test(t),
+  steps:t=>/\b(?:steps to reproduce|repro steps)\s*:/i.test(t) || /^\s*1[.)]\s.+\n+\s*2[.)]\s/m.test(t),
+  shot:t=>says(SHOT_RE, t),
+  har:t=>says(/\b(?:attached|attaching|here['’]?s|here is)\b[^.\n]{0,40}\bHAR\b|\bHAR\b[^.\n]{0,20}\battached\b/gi, t),
+  seen:(t,e)=>GIVEN.code(t,e) || GIVEN.shot(t),
+  workaround:t=>/\b(?:right now|currently|today|at the moment),? (?:we|i|our team)\b|\b(?:we|i) currently\b|\bworkaround\b/i.test(t),
+  tried:t=>/\bI(?:['’]ve| have)? (?:already )?(?:tried|read|checked|looked|followed)\b/i.test(t),
+  access:t=>/\b(?:can['’]?t|cannot|can no longer|unable to|can still|still able to) (?:log|sign) ?in\b|\blocked out\b/i.test(t)
+};
+function splitChecklist(list, text, entities){
+  const done = c => !!(c.skip && GIVEN[c.skip](text, entities));
+  return {missing:list.filter(c=>!done(c)), given:list.filter(done)};
 }
 
 /* ---------- name detection ---------- */
@@ -432,16 +463,13 @@ function triage(text, tier){
 
   // draft reply: second-person checklist, skipping anything already extracted
   const idClause = entities.ids.length ? '\n\nI can see ' + entities.ids.slice(0,3).join(', ') + ' referenced — I\'ll start there.' : '';
-  const askItems = checklist.filter(c =>
-    !(c.skip === 'id' && entities.ids.length) &&
-    !(c.skip === 'when' && entities.when.length) &&
-    !(c.skip === 'code' && (entities.codes.length || entities.errors.length)));
+  const {missing:askItems, given} = splitChecklist(checklist, text, entities);
   const askBlock = askItems.length ? '\n\nSo I can dig in faster, could you send over:\n' + askItems.map(c=>'- ' + c.reply).join('\n') : '';
   const securityLine = category === 'Security' ? '\n\nIf you can still log in, please reset your password and turn on two-factor authentication (2FA) right away.' : '';
   const reply = 'Hi ' + (name || 'there') + ',\n\n' + OPENERS[category] + idClause + askBlock + securityLine +
     '\n\nI\'ll keep this ticket open and update you as soon as I know more.\n\nBest,\n[Your name]';
 
-  return {category, runnerUp, weak, top, priority, signals, tierNote, html, entities, team, sla:SLA[priority], tags, checklist, reply, name};
+  return {category, runnerUp, weak, top, priority, signals, tierNote, html, entities, team, sla:SLA[priority], tags, checklist, missing:askItems, given, reply, name};
 }
 
 /* ---------- Linear hand-off: building the issue ---------- */
@@ -479,11 +507,10 @@ function buildIssue(r, text, tier, type){
   const facts = [['Plan', tier], ['Triage', r.priority + ' (' + (r.signals.map(s=>s.label.toLowerCase()).join(', ') || 'no escalation signals') + ')'],
     ['Reported times', e.when.join(', ')], ['HTTP codes', e.codes.join(', ')], ['Error text', e.errors.join(' | ')],
     ['References', e.ids.join(', ')], ['URLs', e.urls.join(' ')]].filter(([,v])=>v);
-  const got = {id:e.ids.length, when:e.when.length, code:e.codes.length || e.errors.length};
   // A type the ticket wasn't categorised as (e.g. a how-to that turns out to be a bug) uses that type's own questions.
   const fits = ISSUE_CATS[r.category] === type;
   const list = fits ? r.checklist : CHECKLISTS[type === 'bug' ? 'Bug / Error' : 'Feature request'];
-  const missing = list.filter(c=>!(c.skip && got[c.skip])).map(c=>'- [ ] ' + c.ask);
+  const missing = splitChecklist(list, text, e).missing.map(c=>'- [ ] ' + c.ask);
   const raw = "## Customer's words\n\n" + (subject + '\n\n' + body).trim().split('\n').map(l=>('> ' + l).trimEnd()).join('\n') +
     '\n\n## Details\n\n' + facts.map(([k,v])=>'- **' + k + ':** ' + v).join('\n') +
     (missing.length ? '\n\n## Not confirmed yet\n\n' + missing.join('\n') : '');
@@ -624,7 +651,9 @@ function renderDetail(){
   if (r.runnerUp) why.push(['Close call: ' + r.runnerUp.name, r.runnerUp.score + ' vs ' + r.top.score + ', worth a second look']);
   if (r.tierNote) why.push(['Plan adjustment', r.tierNote]);
   $('why').innerHTML = why.map(([k,v])=>'<li>' + esc(k) + '<span>' + esc(v) + '</span></li>').join('');
-  $('ask').innerHTML = r.checklist.map(c=>'<li>' + esc(c.ask) + '</li>').join('');
+  $('ask').innerHTML = r.missing.map(c=>'<li>' + esc(c.ask) + '</li>').join('') || '<li>Nothing. The ticket already covers this checklist.</li>';
+  $('askGiven').hidden = !r.given.length;
+  $('askGiven').textContent = 'Already in the ticket: ' + r.given.map(c=>c.ask).join('; ') + '.';
   const c = Object.entries(t.counts);
   $('linRedacted').textContent = (c.length ? 'Removed before sharing: ' + c.map(([k,n])=>n + ' ' + k + (n > 1 ? 's' : '')).join(', ') + '. ' : '') + 'Names and anything unusual are not caught, so read it before you file.';
 
