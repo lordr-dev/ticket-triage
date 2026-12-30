@@ -12,7 +12,7 @@ Built by [Raj Prasad](https://github.com/rajprasad19) as a portfolio project.
 
 - **Category detection** across 9 categories (Billing, Login / SSO, Bug / Error, Outage, Data / Export, Feature request, How-to, Account / Cancellation, Security) using weighted keyword rules; shows the runner-up when scores are close.
 - **Priority P1–P4** with an explicit list of the signals that drove it: outage language, security words, money, urgency/deadlines, frustration (ALL-CAPS, "!!!", "third time", …), and plan tier (Enterprise bumps up one level; Free never reaches P1 unless it's a security issue).
-- **Highlighted ticket** — matched keywords wrapped in colored marks, grouped by signal type. All user text is HTML-escaped.
+- **Highlighted ticket** — matched keywords underlined in color, with a key below the ticket. All user text is HTML-escaped.
 - **Entity extraction** — emails, URLs, invoice/order/Stripe-style IDs (INV-12345, #48213, in_…, ch_…, pi_…), HTTP 4xx/5xx codes, error-message strings, dates and times.
 - **Routing** — suggested team (including Security / Trust & Safety for account takeovers), SLA target (P1 1h · P2 4h · P3 1 business day · P4 3 business days) and suggested tags.
 - **Category-specific checklist** of what to ask the customer for (IdP + HAR for SSO, repro steps for bugs, invoice ID + card last 4 for billing, …). Anything the ticket already answers (IDs, dates, error codes, card digits, identity provider, who is affected, attachments, …) is left out of the list, the draft reply and the Linear issue, and shown underneath as already given.
@@ -23,12 +23,12 @@ Built by [Raj Prasad](https://github.com/rajprasad19) as a portfolio project.
 
 ## Triage inbox
 
-Tickets sit in a queue sorted by priority, and each one gets one of four decisions. The actions and shortcuts follow [Linear's Triage](https://linear.app/docs/triage), so the workflow is familiar to teams that use it. This project isn't affiliated with Linear.
+Tickets sit in a queue sorted by priority, and each one gets one of four decisions. The page suggests one and highlights it. The actions and shortcuts follow [Linear's Triage](https://linear.app/docs/triage), so the workflow is familiar to teams that use it. This project isn't affiliated with Linear.
 
 | Key | Action | What happens |
 | --- | --- | --- |
-| `1` | Accept | Searches Linear for duplicates, then lets you create the issue |
-| `2` | Decline | Keeps the ticket in support. Nothing is sent to Linear |
+| `1` | File in Linear (Linear's Accept) | Searches Linear for duplicates, then lets you create the issue |
+| `2` | Keep in support (Linear's Decline) | You answer it. Nothing is sent to Linear |
 | `3` | Duplicate | Finds the existing issue and adds this report as a comment |
 | `H` | Snooze | Pick 1 hour, tomorrow, next week or a set time. The ticket comes back on its own |
 | `J` / `K` | Move | Next or previous ticket |
@@ -55,7 +55,7 @@ Everything is deterministic and inspectable — the signal list in the output sh
 
 The API key is held in memory, sent only to `api.linear.app`, and gone when the page is reloaded. Use a key limited to a test team if you can. P1–P4 maps to Linear's Urgent, High, Medium and Low. A Bug or Feature label is added if the team has one.
 
-Accepting a billing, how-to, account or security ticket shows a warning, because they rarely belong in an engineering queue.
+Filing a billing, how-to, account or security ticket shows a warning, because they rarely belong in an engineering queue.
 
 ## Tests
 

@@ -66,6 +66,26 @@ def main():
         ok(not any(x in t for x in ["a@b.co", "4242", "555-0100", "sk_live"]) and "#48213" in t, "contact details, cards and keys removed; order ID kept")
         paste(pg, "<img src=x onerror=alert(1)> is broken"); ok(pg.locator("#app img").count() == 0, "ticket HTML is escaped")
 
+        # Clear to a first-time visitor
+        pg = fresh(); sample(pg, 0); summary = lambda: pg.inner_text("#summary")
+        ok("Sample tickets" in pg.inner_text("#intro"), "page says what it is and what to do")
+        ok(pg.inner_text("#ticketHead") == "URGENT: SSO login down for entire company" and "Subject:" not in pg.inner_text("#ticketView"), "customer's subject is the heading, not repeated")
+        ok(all(x in summary() for x in ["Urgent", "Login / SSO", "Reply within 1 hour", "file in Linear", "Identity"]), "result and suggestion stated up front")
+        prim = lambda: pg.eval_on_selector_all("#actions .primary", "e => e.map(x => x.id)")
+        ok(prim() == ["actAccept"], "bug: filing is the highlighted action")
+        sample(pg, 1); ok(prim() == ["actDecline"] and "keep in support" in summary(), "billing: keeping it in support is the highlighted action")
+        ok("File in Linear" in pg.inner_text("#actions") and "Keep in support" in pg.inner_text("#actions"), "buttons say what they do")
+        pg.select_option("#linPriority", "1"); ok("Urgent" in summary() and "1 hour" in summary() and pg.inner_text("#pSla") == "1 hour", "reply time follows a changed priority")
+        ok("Urgent" in row(pg, 1), "queue spells out the priority")
+        ok(pg.evaluate("['bad','warn','info'].every(c => { const k = getComputedStyle(document.querySelector('#legend .m-'+c)).borderBottomColor, m = document.querySelector('#ticketView .m-'+c); return !m || getComputedStyle(m).borderBottomColor === k }) && new Set([...document.querySelectorAll('#legend i')].map(e => getComputedStyle(e).borderBottomColor)).size === 3"), "underline key uses the same colours as the ticket")
+        ok("Nothing" not in pg.inner_text("#askLead + #ask") and "nothing left to ask" in pg.inner_text("#askLead").lower(), "says so when nothing is missing")
+        ok("points" in pg.inner_text("#why") and "7 or more" in pg.inner_text("#why"), "score explained")
+        pg.click("#newBtn"); ok(pg.is_hidden("#results") and pg.is_hidden("#summary") and pg.is_hidden("#ticketProps") and pg.is_hidden("#actions"), "blank ticket shows no made-up results")
+        pg.click("#editBtn"); ok(pg.inner_text("#count") == "5" and pg.locator("#queue .item").count() == 5, "blank ticket can be discarded")
+        pg.click("#newBtn"); sample(pg, 0); ok(pg.locator("#queue .item").count() == 5, "leaving a blank ticket doesn't clutter the queue")
+        pg.click("#newBtn"); pg.fill("#ticket", "Exports are not working"); pg.wait_for_timeout(300); ok(pg.is_visible("#results"), "results appear once there is text")
+        sample(pg, 0); pg.click("#actDecline"); pg.click('[data-do="next"]'); ok(pg.inner_text("#tid") == "T-2", "one click to the next ticket after deciding")
+
         # Ask list: only what the customer hasn't already said
         ask = lambda pg: pg.inner_text("#ask")
         pg = fresh(); sample(pg, 2)
@@ -73,9 +93,12 @@ def main():
         ok("Console / network errors" in pg.inner_text("#askGiven"), "answered questions are listed as already given")
         paste(pg, "Our CSV export and download of the monthly export, job #48213, stops with a 502")
         ok("error code" not in ask(pg) and "job ID" not in ask(pg) and "Format" not in ask(pg) and "Data range" in ask(pg), "export: code, job ID and format given, range still asked")
-        sample(pg, 1); ok("Nothing" in ask(pg) and "could you send over" not in pg.input_value("#reply"), "billing: invoice, card, date and amount all given, so nothing to ask")
+        sample(pg, 1); ok(ask(pg) == "" and "could you send over" not in pg.input_value("#reply"), "billing: invoice, card, date and amount all given, so nothing to ask")
         sample(pg, 0); ok("Identity provider" not in ask(pg) and "Which users" not in ask(pg) and "Browser" in ask(pg), "SSO: provider and scope given, browser still asked")
         ok("Your browser" in pg.input_value("#reply") and "Your identity provider" not in pg.input_value("#reply") and "Identity provider" not in pg.input_value("#linBody"), "reply and issue agree with the list")
+        ok("timezone" in ask(pg) and "Exact time" not in ask(pg) and "Your timezone" in pg.input_value("#reply"), "9am with no timezone: the time is given, the timezone is still asked")
+        for text, given in [("SSO login fails since 9am PT", True), ("SSO login fails since 14:00 UTC", True), ("SSO login fails since 9am Pacific time", True), ("SSO login fails since 9am, says IT", False)]:
+            paste(pg, text); ok(("timezone" not in ask(pg)) == given, f"timezone {'found' if given else 'not found'}: {text}")
         sample(pg, 3); ok("handle it today" not in ask(pg), "feature: current workaround given")
         sample(pg, 4); ok("tried so far" not in ask(pg), "how-to: what they tried given")
         paste(pg, "I was charged twice on 11/14, please refund me")
@@ -137,10 +160,10 @@ def main():
         accept(pg); pg.select_option("#linTeam", "t2"); ok(pg.locator("#linCreate").count() == 0, "changing team requires a new search")
         pg.select_option("#linTeam", "t1"); accept(pg); pg.evaluate("const b=document.getElementById('linCreate'); b.click(); b.click()"); pg.wait_for_selector("#panel a")
         ok(len(made()) == 1 and made()[0]["labelIds"] == ["tb"] and made()[0]["teamId"] == "t1" and made()[0]["priority"] == 3, "double-click files once, team label preferred")
-        ok("ENG-9" in out(pg) and pg.is_hidden("#actions") and "Accepted" in row(pg, 2), "accepted ticket links its issue and locks")
+        ok("ENG-9" in out(pg) and pg.is_hidden("#actions") and "Filed in Linear" in row(pg, 2), "accepted ticket links its issue and locks")
         ok("passed this to our engineering team" in pg.input_value("#reply"), "reply tells the customer it was passed on")
         sample(pg, 1); accept(pg); ok("normally stay with Billing" in out(pg), "billing ticket warns before filing"); pg.click('[data-do="cancel"]')
-        sample(pg, 3); pg.click("#actDupe"); pg.click("#panel [data-issue]"); pg.wait_for_selector("#panel a")
+        sample(pg, 3); pg.click("#actDupe"); ok(pg.locator("#actions .primary").count() == 0, "an open panel is the only thing highlighted"); pg.click("#panel [data-issue]"); pg.wait_for_selector("#panel a")
         ok(calls[-1][0]["variables"]["input"]["issueId"] == "u1" and "Duplicate" in row(pg, 3), "duplicate adds a comment to the existing issue")
         dupes["v"] = []; sample(pg, 0); accept(pg); ok("No likely duplicates" in out(pg), "no-match message")
         for m, want in [("limit", "rate limiting"), ("err200", "Title too long"), ("drop", "Check Linear before you retry")]:
@@ -167,9 +190,10 @@ def main():
         # Demo
         pg = fresh(); sample(pg, 2); pg.keyboard.press("1"); pg.click("#linDemo"); pg.wait_for_selector("#panel .match")
         ok("DEMO-12" in out(pg) and not calls, "demo finds the export duplicate with no network calls")
-        pg.click("#linCreate"); pg.wait_for_selector("text=would have created"); ok(not calls, "demo never claims a real issue")
-        for w in (1360, 1000, 375):
-            pg.set_viewport_size({"width": w, "height": 800}); ok(pg.evaluate("document.documentElement.scrollWidth<=innerWidth"), f"no sideways scroll at {w}px")
+        ok("New issue:" in out(pg), "panel says what will be filed")
+        pg.click("#linCreate"); pg.wait_for_selector("text=would have created"); ok("Nothing was sent" in out(pg), "demo result says nothing was sent"); ok(not calls, "demo never claims a real issue")
+        for w in (1360, 1121, 1000, 800, 375, 320):
+            pg.set_viewport_size({"width": w, "height": 800}); ok(pg.evaluate("document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.bar,#actions,#docScroll')].every(e=>e.scrollWidth<=e.clientWidth+1)"), f"no sideways scroll at {w}px")
         ok(not errors, f"no page errors {errors}")
         print(f"\n{n} checks passed"); b.close()
 
