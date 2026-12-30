@@ -28,7 +28,7 @@ button.plain{background:none;border-color:transparent;color:var(--muted)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 kbd{font:11px/1 var(--mono);color:var(--dim);border:1px solid var(--line2);border-radius:4px;padding:2px 4px}
 button.primary kbd{color:#5b1f29;border-color:#c95867}
-input[type=text],input[type=password],textarea,select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+input[type=text],input[type=password],input[type=datetime-local],textarea,select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 textarea{resize:vertical;font:12.5px/1.6 var(--mono)}
 h2{font-size:12px;font-weight:600;color:var(--muted);margin:24px 0 8px}
 p{margin:0}
@@ -80,8 +80,9 @@ mark.m-bad{border-color:var(--bad)}mark.m-warn{border-color:var(--warn)}mark.m-i
 .match{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
 .match:first-of-type{margin-top:10px}
 .match>div{flex:1 1 220px;min-width:0}
-#linKeyForm{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-#linKeyForm input{flex:1 1 180px;width:auto}
+#linKeyForm,#snoozeForm{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+#linKeyForm input,#snoozeForm input{flex:1 1 180px;width:auto}
+#snoozeForm input{max-width:240px}
 
 /* properties */
 .props{padding:14px}
@@ -122,7 +123,7 @@ mark.m-bad{border-color:var(--bad)}mark.m-warn{border-color:var(--warn)}mark.m-i
   .actions kbd,.hint{display:none}
   .actions{position:fixed;bottom:0;left:0;right:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--pane);border-top:1px solid var(--line);z-index:1}
   .actions button{flex:1;justify-content:center;padding:8px 6px}
-  input[type=text],input[type=password],textarea,select{font-size:16px}
+  input[type=text],input[type=password],input[type=datetime-local],textarea,select{font-size:16px}
   .toast{bottom:76px}
 }
 .actions{display:flex;gap:6px}
@@ -162,6 +163,7 @@ mark.m-bad{border-color:var(--bad)}mark.m-warn{border-color:var(--warn)}mark.m-i
         <ul class="why" id="why"></ul>
         <h2>Ask the customer for</h2>
         <ul class="ask" id="ask"></ul>
+        <p class="note" id="askGiven" hidden></p>
         <h2>Reply to customer</h2>
         <textarea id="reply" aria-label="Reply to customer"></textarea>
         <div class="btns"><button id="copyReply">Copy reply</button></div>
@@ -242,48 +244,51 @@ const TAKEOVER_RE = /\b(breach|compromised|hacked|account takeover|logged in fro
 const SLA = {P1:'1 hour', P2:'4 hours', P3:'1 business day', P4:'3 business days'};
 
 /* ---------- checklists & reply openers per category ---------- */
-/* ask = internal wording; reply = customer-facing (second person); skip = drop from reply when that entity was already extracted */
+/* ask = internal wording; reply = customer-facing (second person); skip = the GIVEN check that means the ticket already answers it */
 const CHECKLISTS = {
   'Billing':[
     {ask:'Invoice ID (e.g. INV-12345)', reply:'The invoice ID (e.g. INV-12345)', skip:'id'},
-    {ask:'Last 4 digits of the card', reply:'The last 4 digits of the card used'},
-    {ask:'Date and amount of the charge', reply:'The date and amount of the charge', skip:'when'}],
+    {ask:'Last 4 digits of the card', reply:'The last 4 digits of the card used', skip:'card'},
+    {ask:'Date of the charge', reply:'The date of the charge', skip:'when'},
+    {ask:'Amount of the charge', reply:'The amount of the charge', skip:'amount'}],
   'Login / SSO':[
-    {ask:'Identity provider (Okta, Azure AD, etc.)', reply:'Your identity provider (Okta, Azure AD, etc.)'},
+    {ask:'Identity provider (Okta, Azure AD, etc.)', reply:'Your identity provider (Okta, Azure AD, etc.)', skip:'idp'},
     {ask:'Exact timestamp of a failed attempt, with timezone', reply:'The exact timestamp of a failed attempt, with timezone', skip:'when'},
-    {ask:'Browser + version (or mobile app version)', reply:'Your browser + version (or mobile app version)'},
-    {ask:'HAR file of the failed login flow', reply:'A HAR file of the failed login flow, if you can capture one'},
-    {ask:'Which users are affected — all or a subset', reply:'Which users are affected — all or a subset'}],
+    {ask:'Browser + version (or mobile app version)', reply:'Your browser + version (or mobile app version)', skip:'browser'},
+    {ask:'HAR file of the failed login flow', reply:'A HAR file of the failed login flow, if you can capture one', skip:'har'},
+    {ask:'Which users are affected — all or a subset', reply:'Which users are affected — all or a subset', skip:'scope'}],
   'Bug / Error':[
-    {ask:'Steps to reproduce', reply:'Steps to reproduce the issue'},
-    {ask:'Screenshot or screen recording', reply:'A screenshot or screen recording'},
+    {ask:'Steps to reproduce', reply:'Steps to reproduce the issue', skip:'steps'},
+    {ask:'Screenshot or screen recording', reply:'A screenshot or screen recording', skip:'shot'},
     {ask:'Console / network errors', reply:'Any console / network errors you see', skip:'code'},
-    {ask:'HAR file if requests are involved', reply:'A HAR file if requests are involved'}],
+    {ask:'HAR file if requests are involved', reply:'A HAR file if requests are involved', skip:'har'}],
   'Outage':[
     {ask:'When it started, with timezone', reply:'When it started, with timezone', skip:'when'},
-    {ask:'Scope: all users or a subset', reply:'Whether all users or just a subset are affected'},
-    {ask:'What they see — error text or screenshot', reply:'What you see — error text or a screenshot'},
+    {ask:'Scope: all users or a subset', reply:'Whether all users or just a subset are affected', skip:'scope'},
+    {ask:'What they see — error text or screenshot', reply:'What you see — error text or a screenshot', skip:'seen'},
     {ask:'Any recent changes on their side', reply:'Any recent changes on your side'}],
   'Data / Export':[
     {ask:'Export / job ID or reference', reply:'The export / job ID or reference', skip:'id'},
-    {ask:'Data range and format (CSV, JSON, …)', reply:'The data range and format (CSV, JSON, …)'},
+    {ask:'Data range', reply:'The data range'},
+    {ask:'Format (CSV, JSON, …)', reply:'The format (CSV, JSON, …)', skip:'format'},
     {ask:'When it started and how long it ran', reply:'When it started and how long it ran', skip:'when'},
     {ask:'Any error code shown', reply:'Any error code shown', skip:'code'}],
   'Feature request':[
     {ask:'The workflow they want to improve', reply:'The workflow you want to improve'},
-    {ask:'How they handle it today', reply:'How you handle it today'},
+    {ask:'How they handle it today', reply:'How you handle it today', skip:'workaround'},
     {ask:'How many users it affects and how often', reply:'How many users it affects and how often'}],
   'How-to':[
     {ask:'What they are trying to accomplish', reply:'What you are trying to accomplish'},
-    {ask:'What they have tried so far', reply:'What you have tried so far'},
+    {ask:'What they have tried so far', reply:'What you have tried so far', skip:'tried'},
     {ask:'Their plan / workspace context', reply:'Your plan / workspace context'}],
   'Account / Cancellation':[
-    {ask:'Account email and workspace', reply:'Your account email and workspace'},
+    {ask:'Account email', reply:'Your account email', skip:'email'},
+    {ask:'Workspace name', reply:'Your workspace name'},
     {ask:'Whether they want their data exported first', reply:"Whether you'd like your data exported first"},
     {ask:'Effective date (and reason, if they want to share)', reply:'The effective date (and reason, if you want to share)'}],
   'Security':[
     {ask:'When they first noticed it', reply:'When you first noticed it', skip:'when'},
-    {ask:'Whether they can still log in', reply:'Whether you can still log in'},
+    {ask:'Whether they can still log in', reply:'Whether you can still log in', skip:'access'},
     {ask:'Recent emails about password or email changes', reply:'Any recent emails about password or email changes'},
     {ask:'Whether they use the same password elsewhere', reply:'Whether you use the same password on other sites'}]
 };
@@ -318,7 +323,7 @@ function extractEntities(text){
   const emails = uniq(allMatches(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, text).map(m=>m.text));
   const urls = uniq(allMatches(/https?:\/\/[^\s<>"')\]]+/gi, text).map(m=>m.text.replace(/[.,;]+$/,'')));
   const ids = uniq(allMatches(/\bINV-\d+\b|\bORD-\d+\b|#\d{3,}\b|\b(?:in|ch|pi|sub|cus)_[A-Za-z0-9]{6,}\b/g, text).map(m=>m.text));
-  const codes = uniq(allMatches(/\b[45]\d{2}\b(?!\s*(?:users|people|seats|accounts|employees|records|rows|items|tickets|customers))/gi, text).map(m=>m.text));
+  const codes = uniq(allMatches(/(?<![$€£]\s?)\b[45]\d{2}\b(?!\s*(?:users|people|seats|accounts|employees|records|rows|items|tickets|customers))/gi, text).map(m=>m.text));
   const errs = [];
   allMatches(/["“']([^"”'\n]{4,120}?(?:error|failed|timeout|timed out|denied|invalid|exception)[^"”'\n]{0,60})["”']/gi, text)
     .forEach(m=>errs.push(m.text.slice(1,-1)));
@@ -333,6 +338,33 @@ function extractEntities(text){
     ...allMatches(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, text)
   ].map(m=>m.text));
   return {emails, urls, ids, codes, errors:uniq(errs), when};
+}
+
+/* ---------- what the ticket already answers ---------- */
+// Asking twice is annoying, but silently dropping a question is worse, so each check only passes on a clear answer.
+const NEGATED = /(?:n['’]t|\b(?:not|no|without|cannot|unable|never))\b[^.!?\n]*$/i;
+// true when the ticket says it outright, not "I can't get a HAR file"
+const says = (re, text) => allMatches(re, text).some(m=>!NEGATED.test(text.slice(0, m.start)) && !NEGATED.test(m.text));
+const SHOT_RE = /\b(?:attached|attaching|here['’]?s|here is|here are)\b[^.\n]{0,40}\b(?:screenshots?|recording|video)\b|\b(?:screenshots?|recording|video)\b[^.\n]{0,20}\battached\b|https?:\/\/(?:www\.)?loom\.com\/\S+/gi;
+const GIVEN = {
+  id:(t,e)=>e.ids.length, when:(t,e)=>e.when.length, code:(t,e)=>e.codes.length || e.errors.length, email:(t,e)=>e.emails.length,
+  card:t=>/\bend(?:ing|s)(?:\s+(?:in|with))?\s*:?\s*\d{4}\b|\blast (?:4|four)\b\D{0,20}\d{4}\b|[*x•]{2,}[\s-]?\d{4}\b/i.test(t),
+  amount:t=>/[$€£]\s?\d|\b\d+(?:\.\d{2})?\s?(?:usd|eur|gbp|dollars|euros|pounds)\b/i.test(t),
+  idp:t=>/\b(?:okta|azure ad|entra|onelogin|ping ?(?:identity|federate|one)|auth0|jumpcloud|google workspace|adfs|keycloak)\b/i.test(t),
+  browser:t=>/\b(?:chrome|firefox|safari|edge|brave|opera)\s*(?:version\s*|v)?\d+|\bapp (?:version\s*|v)\d/i.test(t),
+  scope:t=>/\b(?:all|none|some|most|half) (?:of )?(?:our |the |my )?(?:\d+ )?(?:users|people|employees|staff|customers|team ?mates)\b|\b(?:entire|whole) (?:company|team|org|organi[sz]ation|office)\b|\bnobody can\b|\bno one can\b|\beveryone (?:is|can['’]?t|cannot|gets|sees)\b|\b(?:only|just) (?:me|one user)\b/i.test(t),
+  format:t=>/\b(?:csv|json|xlsx?|excel|pdf|xml|parquet)\b/i.test(t),
+  steps:t=>/\b(?:steps to reproduce|repro steps)\s*:/i.test(t) || /^\s*1[.)]\s.+\n+\s*2[.)]\s/m.test(t),
+  shot:t=>says(SHOT_RE, t),
+  har:t=>says(/\b(?:attached|attaching|here['’]?s|here is)\b[^.\n]{0,40}\bHAR\b|\bHAR\b[^.\n]{0,20}\battached\b/gi, t),
+  seen:(t,e)=>GIVEN.code(t,e) || GIVEN.shot(t),
+  workaround:t=>/\b(?:right now|currently|today|at the moment),? (?:we|i|our team)\b|\b(?:we|i) currently\b|\bworkaround\b/i.test(t),
+  tried:t=>/\bI(?:['’]ve| have)? (?:already )?(?:tried|read|checked|looked|followed)\b/i.test(t),
+  access:t=>/\b(?:can['’]?t|cannot|can no longer|unable to|can still|still able to) (?:log|sign) ?in\b|\blocked out\b/i.test(t)
+};
+function splitChecklist(list, text, entities){
+  const done = c => !!(c.skip && GIVEN[c.skip](text, entities));
+  return {missing:list.filter(c=>!done(c)), given:list.filter(done)};
 }
 
 /* ---------- name detection ---------- */
@@ -432,16 +464,13 @@ function triage(text, tier){
 
   // draft reply: second-person checklist, skipping anything already extracted
   const idClause = entities.ids.length ? '\n\nI can see ' + entities.ids.slice(0,3).join(', ') + ' referenced — I\'ll start there.' : '';
-  const askItems = checklist.filter(c =>
-    !(c.skip === 'id' && entities.ids.length) &&
-    !(c.skip === 'when' && entities.when.length) &&
-    !(c.skip === 'code' && (entities.codes.length || entities.errors.length)));
+  const {missing:askItems, given} = splitChecklist(checklist, text, entities);
   const askBlock = askItems.length ? '\n\nSo I can dig in faster, could you send over:\n' + askItems.map(c=>'- ' + c.reply).join('\n') : '';
   const securityLine = category === 'Security' ? '\n\nIf you can still log in, please reset your password and turn on two-factor authentication (2FA) right away.' : '';
   const reply = 'Hi ' + (name || 'there') + ',\n\n' + OPENERS[category] + idClause + askBlock + securityLine +
     '\n\nI\'ll keep this ticket open and update you as soon as I know more.\n\nBest,\n[Your name]';
 
-  return {category, runnerUp, weak, top, priority, signals, tierNote, html, entities, team, sla:SLA[priority], tags, checklist, reply, name};
+  return {category, runnerUp, weak, top, priority, signals, tierNote, html, entities, team, sla:SLA[priority], tags, checklist, missing:askItems, given, reply, name};
 }
 
 /* ---------- Linear hand-off: building the issue ---------- */
@@ -479,11 +508,10 @@ function buildIssue(r, text, tier, type){
   const facts = [['Plan', tier], ['Triage', r.priority + ' (' + (r.signals.map(s=>s.label.toLowerCase()).join(', ') || 'no escalation signals') + ')'],
     ['Reported times', e.when.join(', ')], ['HTTP codes', e.codes.join(', ')], ['Error text', e.errors.join(' | ')],
     ['References', e.ids.join(', ')], ['URLs', e.urls.join(' ')]].filter(([,v])=>v);
-  const got = {id:e.ids.length, when:e.when.length, code:e.codes.length || e.errors.length};
   // A type the ticket wasn't categorised as (e.g. a how-to that turns out to be a bug) uses that type's own questions.
   const fits = ISSUE_CATS[r.category] === type;
   const list = fits ? r.checklist : CHECKLISTS[type === 'bug' ? 'Bug / Error' : 'Feature request'];
-  const missing = list.filter(c=>!(c.skip && got[c.skip])).map(c=>'- [ ] ' + c.ask);
+  const missing = splitChecklist(list, text, e).missing.map(c=>'- [ ] ' + c.ask);
   const raw = "## Customer's words\n\n" + (subject + '\n\n' + body).trim().split('\n').map(l=>('> ' + l).trimEnd()).join('\n') +
     '\n\n## Details\n\n' + facts.map(([k,v])=>'- **' + k + ':** ' + v).join('\n') +
     (missing.length ? '\n\n## Not confirmed yet\n\n' + missing.join('\n') : '');
@@ -499,8 +527,8 @@ const Q = {
       nodes { id name isGroup team { id } }
     }
   }`,
-  search:`query TriageSearch($term: String!, $teamId: String) {
-    searchIssues(term: $term, teamId: $teamId, first: 5) { nodes { id identifier title url state { name } } }
+  search:`query TriageSearch($term: String!, $teamId: String, $first: Int) {
+    searchIssues(term: $term, teamId: $teamId, first: $first) { nodes { id identifier title url state { name } } }
   }`,
   create:`mutation TriageCreate($input: IssueCreateInput!) {
     issueCreate(input: $input) { success issue { id identifier title url } }
@@ -558,6 +586,28 @@ function demoApi(){
     return {commentCreate:{success:true, comment:{id:'c', url:''}}};
   };
 }
+/* ---------- duplicate matching ---------- */
+// Linear's search returns its closest issues even when none are close, so check that they share real words with the ticket.
+// The skipped words appear in most bug reports, so sharing them says nothing.
+const COMMON = new Set(('the and for with from into your you our are was has have had this that then when what how why can cannot not but all any out get gets getting set use using after before while ' +
+  'bug issue error problem broken break fail fails failed failing down work works working please help add need want new customer user users report').split(' '));
+function stem(w){
+  const cut = (x, re, to = '') => { const y = x.replace(re, to); return y.length >= 3 ? y : x; };
+  return cut(cut(cut(cut(w, /ies$/, 'y'), /s$/), /(?:ing|ed)$/), /e$/);
+}
+const keywords = s => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w=>!COMMON.has(w)).map(stem));
+function rankMatches(title, text, issues){
+  const mine = keywords(title), all = keywords(title + ' ' + text);
+  const scored = issues.map(i=>{
+    const theirs = [...keywords(i.title)];
+    const inTitle = theirs.filter(w=>mine.has(w)).length, inTicket = theirs.filter(w=>all.has(w)).length;
+    // Two shared title words, or most of a short title, or most of their title somewhere in the ticket.
+    const likely = inTitle >= 2 || (inTitle && inTitle > Math.min(mine.size, theirs.length) / 2) || (inTicket >= 2 && inTicket > theirs.length / 2);
+    return {i, likely, score:inTitle * 2 + inTicket};
+  }).sort((a,b)=>b.score - a.score);
+  const found = scored.filter(x=>x.likely).slice(0, 5);
+  return {found:found.map(x=>x.i), weaker:scored.filter(x=>!found.includes(x)).map(x=>x.i)};
+}
 function pickLabel(labels, type, teamId){
   const re = type === 'bug' ? /^bug$/i : /^feature( request)?$/i;
   const ok = labels.filter(l=>!l.isGroup && re.test(l.name));
@@ -574,7 +624,7 @@ const inTriage = () => tickets.filter(t=>t.status === 'triage').sort((a,b)=>valu
 
 // edits holds only what the person changed, so everything else keeps following the ticket text.
 function makeTicket(text, tier){
-  const t = {id:nextId++, text, tier, status:'triage', edits:{}, panel:null, busy:false, checkedFor:null, op:0, editing:false, result:null};
+  const t = {id:nextId++, text, tier, status:'triage', edits:{}, panel:null, busy:false, checkedFor:null, op:0, editing:false, result:null, until:null, returned:false};
   retriage(t);
   return t;
 }
@@ -588,6 +638,17 @@ function retriage(t){
 function value(t, k){ return k in t.edits ? t.edits[k] : t.auto[k]; }
 const checkKey = t => value(t,'title').trim() + '\n' + $('linTeam').value;
 
+/* ---------- snooze times ---------- */
+const whenText = ms => new Date(ms).toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+// 9 AM local time, so daylight saving changes don't shift it.
+function morning(days){ const d = new Date(); d.setDate(d.getDate() + days); d.setHours(9, 0, 0, 0); return d.getTime(); }
+function snoozeOptions(){
+  const toMonday = (8 - new Date().getDay()) % 7 || 7;
+  const list = [{id:'hour', label:'In 1 hour'}, {id:'tomorrow', label:'Tomorrow', at:morning(1)}];
+  if (toMonday > 1) list.push({id:'week', label:'Next week', at:morning(toMonday)});
+  return list;
+}
+
 /* ---------- rendering ---------- */
 const safeLink = (url, text) => /^https:\/\/linear\.app\//.test(url || '') ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + '</a>' : esc(text);
 function priIcon(p){
@@ -598,9 +659,9 @@ function renderQueue(){
   const triageList = inTriage();
   const row = t => '<button class="item ' + (t.status in DONE ? 'closed' : '') + '" data-id="' + t.id + '" aria-current="' + (t.id === currentId) + '">' + priIcon(value(t,'priority')) +
     '<span class="t">' + esc(value(t,'title') || 'New ticket') + '</span><span class="id">T-' + t.id + '</span>' +
-    '<span class="s">' + esc([t.r.name, t.tier, DONE[t.status] || t.r.category].filter(Boolean).join(' · ')) + '</span></button>';
+    '<span class="s">' + esc([t.r.name, t.tier, DONE[t.status] || (t.status === 'snoozed' ? 'Back ' + whenText(t.until) : t.returned ? 'Back from snooze' : t.r.category)].filter(Boolean).join(' · ')) + '</span></button>';
   const group = (name, list) => list.length ? '<div class="group">' + name + '</div>' + list.map(row).join('') : '';
-  $('queue').innerHTML = group('To triage', triageList) + group('Snoozed', tickets.filter(t=>t.status === 'snoozed')) + group('Done', tickets.filter(t=>t.status in DONE));
+  $('queue').innerHTML = group('To triage', triageList) + group('Snoozed', tickets.filter(t=>t.status === 'snoozed').sort((a,b)=>a.until - b.until)) + group('Done', tickets.filter(t=>t.status in DONE));
   $('count').textContent = triageList.length || '';
 }
 function setField(id, v){ const el = $(id); if (el.value !== String(v)) el.value = v; }
@@ -624,7 +685,9 @@ function renderDetail(){
   if (r.runnerUp) why.push(['Close call: ' + r.runnerUp.name, r.runnerUp.score + ' vs ' + r.top.score + ', worth a second look']);
   if (r.tierNote) why.push(['Plan adjustment', r.tierNote]);
   $('why').innerHTML = why.map(([k,v])=>'<li>' + esc(k) + '<span>' + esc(v) + '</span></li>').join('');
-  $('ask').innerHTML = r.checklist.map(c=>'<li>' + esc(c.ask) + '</li>').join('');
+  $('ask').innerHTML = r.missing.map(c=>'<li>' + esc(c.ask) + '</li>').join('') || '<li>Nothing. The ticket already covers this checklist.</li>';
+  $('askGiven').hidden = !r.given.length;
+  $('askGiven').textContent = 'Already in the ticket: ' + r.given.map(c=>c.ask).join('; ') + '.';
   const c = Object.entries(t.counts);
   $('linRedacted').textContent = (c.length ? 'Removed before sharing: ' + c.map(([k,n])=>n + ' ' + k + (n > 1 ? 's' : '')).join(', ') + '. ' : '') + 'Names and anything unusual are not caught, so read it before you file.';
 
@@ -640,19 +703,24 @@ function renderPanel(t){
   const fit = ISSUE_CATS[t.r.category] ? '' : '<p class="sub">' + esc(t.r.category) + ' tickets normally stay with ' + esc(t.r.team) + '. File this only if there\'s a bug or product gap behind it.</p>';
   const cancel = '<button class="plain" data-do="cancel">Cancel</button>';
   let h = '';
-  if (t.status === 'snoozed') h = '<b>Snoozed</b><p class="sub">Out of the queue until you bring it back.</p><div class="btns"><button data-do="reopen">Move back to triage</button></div>';
+  if (t.status === 'snoozed') h = '<b>Snoozed until ' + esc(whenText(t.until)) + '</b><p class="sub">It comes back on its own while this page is open. Reloading resets the queue.</p><div class="btns"><button data-do="reopen">Move back to triage</button></div>';
   else if (t.status === 'declined') h = '<b>Kept in support</b><p class="sub">Nothing was sent to Linear. The reply below is ready to copy.</p><div class="btns"><button data-do="reopen">Move back to triage</button></div>';
   else if (t.status in DONE) h = '<b>' + t.result.html + '</b><p class="sub">' + esc(t.result.note) + '</p>';
   else if (kind === 'connect') h = '<b>Connect Linear to continue</b><p class="sub">Use your own workspace, or try the demo. The demo sends nothing.</p>' +
     '<form id="linKeyForm" autocomplete="off"><input type="password" id="linKey" placeholder="Linear personal API key" aria-label="Linear personal API key" autocomplete="off" spellcheck="false"><button type="submit" class="primary">Connect</button></form>' +
     '<p class="note">The key is kept in memory only, sent only to api.linear.app, and gone when you reload the page.</p><div class="btns"><button id="linDemo" data-do="demo">Try the demo workspace</button>' + cancel + '</div>';
+  else if (kind === 'snooze') h = '<b>Snooze until</b><div class="btns">' +
+    t.panel.options.map(o=>'<button data-snooze="' + o.id + '"' + (o.at ? ' title="' + esc(whenText(o.at)) + '"' : '') + '>' + o.label + '</button>').join('') + '</div>' +
+    '<form id="snoozeForm"><input type="datetime-local" id="snoozeAt" aria-label="Snooze until a date and time"><button type="submit" id="snoozeSet">Set time</button>' + cancel.replace('<button', '<button type="button"') + '</form>';
   else if (kind === 'wait') h = '<b>' + esc(t.panel.text) + '</b>';
   else if (kind === 'error') h = '<b class="err">That didn\'t work</b><p class="sub">' + esc(t.panel.text) + '</p><div class="btns"><button data-do="' + t.panel.retry + '">' + (t.panel.retry === 'connect' ? 'Try another key' : 'Search again') + '</button>' + cancel + '</div>';
   else if (kind === 'matches'){
-    const m = t.panel.found, stale = t.checkedFor !== checkKey(t);
+    const m = t.panel.found, weaker = t.panel.weaker, stale = t.checkedFor !== checkKey(t);
+    const match = i=>'<div class="match"><div>' + safeLink(i.url, i.identifier + ' ' + i.title) + '<div class="sub">' + esc(i.state.name) + '</div></div><button data-issue="' + esc(i.id) + '" data-name="' + esc(i.identifier) + '">Mark as duplicate</button></div>';
     h = '<b>' + (m.length ? 'This may already be reported' : 'No likely duplicates found') + '</b>' +
       '<p class="sub">' + (m.length ? 'If one of these is the same problem, add this customer to it.' : 'Search can miss reports that are worded differently.') + '</p>' + (t.panel.mode === 'accept' ? fit : '') +
-      m.map(i=>'<div class="match"><div>' + safeLink(i.url, i.identifier + ' ' + i.title) + '<div class="sub">' + esc(i.state.name) + '</div></div><button data-issue="' + esc(i.id) + '" data-name="' + esc(i.identifier) + '">Mark as duplicate</button></div>').join('') +
+m.map(match).join('') + (t.panel.showWeaker ? weaker.map(match).join('') : '') +
+      (weaker.length && !t.panel.showWeaker ? '<div class="btns"><button class="plain" data-do="weaker" style="margin-left:-10px">Show ' + weaker.length + ' weaker match' + (weaker.length > 1 ? 'es' : '') + '</button></div>' : '') +
       '<div class="btns">' + (stale ? '<button data-do="accept">Search again</button>' : '<button class="' + (m.length ? '' : 'primary') + '" id="linCreate" data-do="create">Create ' + (value(t,'type') === 'bug' ? 'bug' : 'feature request') + '</button>') + cancel + '</div>' +
       (stale ? '<p class="note">The title or team changed, so search again before filing.</p>' : '');
   }
@@ -676,14 +744,31 @@ function select(id, open = true){
 /* ---------- triage actions ---------- */
 function finish(t, status, msg){
   const order = inTriage(), at = order.indexOf(t);
-  t.status = status; t.panel = null; t.editing = false;
+  t.status = status; t.panel = null; t.editing = false; t.returned = false;
   const rest = order.filter(x=>x !== t);
   if (t.id === currentId && status === 'snoozed') select(rest.length ? rest[Math.min(at, rest.length - 1)].id : null, rest.length > 0);
   else render();
   toast(msg);
 }
 const decline = t => finish(t, 'declined', 'T-' + t.id + ' kept in support');
-const snooze = t => finish(t, 'snoozed', 'T-' + t.id + ' snoozed');
+function snooze(t){
+  setPanel(t, {kind:'snooze', options:snoozeOptions()});
+  $('docScroll').scrollTop = 0;
+  $('panel').querySelector('[data-snooze]').focus();
+}
+function snoozeUntil(t, at){
+  if (!(at > Date.now())){ toast('Pick a time in the future'); return; }
+  t.until = at;
+  finish(t, 'snoozed', 'T-' + t.id + ' snoozed until ' + whenText(at));
+}
+// Compares against the clock instead of using one long timer, which browsers delay in background tabs and while the computer sleeps.
+function wake(){
+  const back = tickets.filter(t=>t.status === 'snoozed' && t.until <= Date.now());
+  if (!back.length) return;
+  back.forEach(t=>{ t.status = 'triage'; t.until = null; t.returned = true; });
+  if (current()) render(); else select(inTriage()[0].id, false);
+  toast(back.length === 1 ? 'T-' + back[0].id + ' is back from snooze' : back.length + ' tickets are back from snooze');
+}
 function setPanel(t, panel){ t.panel = panel; if (t.id === currentId) renderDetail(); }
 async function run(t, text, retry, fn){
   if (t.busy) return;
@@ -699,10 +784,10 @@ function accept(t, mode = 'accept'){
   if (!lin.api){ setPanel(t, {kind:'connect', next:mode}); const k = $('linKey'); if (k) k.focus(); return; }
   const api = lin.api, key = checkKey(t);
   return run(t, 'Checking Linear for duplicates…', mode, async ()=>{
-    const d = await api(Q.search, {term:value(t,'title').trim(), teamId:$('linTeam').value});
+    const d = await api(Q.search, {term:value(t,'title').trim(), teamId:$('linTeam').value, first:20});
     if (api !== lin.api){ t.panel = null; return; }
     t.checkedFor = key;
-    t.panel = {kind:'matches', mode, found:d.searchIssues.nodes};
+    t.panel = {kind:'matches', mode, ...rankMatches(value(t,'title'), t.text, d.searchIssues.nodes)};
   }).then(()=>{ const b = $('panel').querySelector('.match button, #linCreate'); if (t.id === currentId && b && document.activeElement === document.body) b.focus(); });
 }
 // Closes the loop: once it's filed, the untouched draft reply tells the customer so.
@@ -739,7 +824,7 @@ function markDuplicate(t, id, name){
     finish(t, 'duplicate', demo ? 'Demo: nothing was sent' : 'Added to ' + name);
   });
 }
-function reopen(t){ t.status = 'triage'; t.panel = null; render(); }
+function reopen(t){ t.status = 'triage'; t.panel = null; t.until = null; render(); }
 function newTicket(){
   let t = tickets.find(x=>!x.text.trim() && x.status === 'triage');
   if (!t){ t = makeTicket('', 'Pro'); t.auto.title = ''; tickets.push(t); }
@@ -821,6 +906,7 @@ function init(){
   });
   $('panel').addEventListener('submit', e=>{
     e.preventDefault();
+    if (e.target.id === 'snoozeForm') return snoozeUntil(current(), new Date($('snoozeAt').value).getTime());
     const key = $('linKey').value.trim();
     if (!key){ toast('Enter a Linear API key first'); return; }
     $('linKey').value = '';
@@ -830,7 +916,11 @@ function init(){
     const b = e.target.closest('button'), t = current();
     if (!b || !t || t.busy) return;
     if (b.dataset.issue) return markDuplicate(t, b.dataset.issue, b.dataset.name);
-    const go = {cancel:()=>setPanel(t, null), demo:()=>connect(t, demoApi(), true), create:()=>create(t), reopen:()=>reopen(t), connect:()=>setPanel(t, {kind:'connect', next:null}), accept:()=>accept(t), dupe:()=>accept(t,'dupe')}[b.dataset.do];
+    if (b.dataset.snooze){
+      const o = t.panel.options.find(x=>x.id === b.dataset.snooze);
+      return snoozeUntil(t, o.at || Date.now() + 3600e3);
+    }
+    const go = {cancel:()=>setPanel(t, null), weaker:()=>setPanel(t, {...t.panel, showWeaker:true}), demo:()=>connect(t, demoApi(), true), create:()=>create(t), reopen:()=>reopen(t), connect:()=>setPanel(t, {kind:'connect', next:null}), accept:()=>accept(t), dupe:()=>accept(t,'dupe')}[b.dataset.do];
     if (go) go();
   });
   document.addEventListener('keydown', e=>{
@@ -841,6 +931,8 @@ function init(){
       escape:()=>{ const t = current(); if (t && t.panel && !t.busy) setPanel(t, null); }}[k];
     if (go){ e.preventDefault(); go(); }
   });
+  setInterval(wake, 10000);
+  document.addEventListener('visibilitychange', wake);
   tickets = SAMPLES.map(s=>makeTicket(s.text, s.tier));
   select(inTriage()[0].id, location.hash === '#sample');
 }
