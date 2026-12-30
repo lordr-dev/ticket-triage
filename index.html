@@ -526,8 +526,8 @@ const Q = {
       nodes { id name isGroup team { id } }
     }
   }`,
-  search:`query TriageSearch($term: String!, $teamId: String) {
-    searchIssues(term: $term, teamId: $teamId, first: 5) { nodes { id identifier title url state { name } } }
+  search:`query TriageSearch($term: String!, $teamId: String, $first: Int) {
+    searchIssues(term: $term, teamId: $teamId, first: $first) { nodes { id identifier title url state { name } } }
   }`,
   create:`mutation TriageCreate($input: IssueCreateInput!) {
     issueCreate(input: $input) { success issue { id identifier title url } }
@@ -584,6 +584,28 @@ function demoApi(){
     }
     return {commentCreate:{success:true, comment:{id:'c', url:''}}};
   };
+}
+/* ---------- duplicate matching ---------- */
+// Linear's search returns its closest issues even when none are close, so check that they share real words with the ticket.
+// The skipped words appear in most bug reports, so sharing them says nothing.
+const COMMON = new Set(('the and for with from into your you our are was has have had this that then when what how why can cannot not but all any out get gets getting set use using after before while ' +
+  'bug issue error problem broken break fail fails failed failing down work works working please help add need want new customer user users report').split(' '));
+function stem(w){
+  const cut = (x, re, to = '') => { const y = x.replace(re, to); return y.length >= 3 ? y : x; };
+  return cut(cut(cut(cut(w, /ies$/, 'y'), /s$/), /(?:ing|ed)$/), /e$/);
+}
+const keywords = s => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w=>!COMMON.has(w)).map(stem));
+function rankMatches(title, text, issues){
+  const mine = keywords(title), all = keywords(title + ' ' + text);
+  const scored = issues.map(i=>{
+    const theirs = [...keywords(i.title)];
+    const inTitle = theirs.filter(w=>mine.has(w)).length, inTicket = theirs.filter(w=>all.has(w)).length;
+    // Two shared title words, or most of a short title, or most of their title somewhere in the ticket.
+    const likely = inTitle >= 2 || (inTitle && inTitle > Math.min(mine.size, theirs.length) / 2) || (inTicket >= 2 && inTicket > theirs.length / 2);
+    return {i, likely, score:inTitle * 2 + inTicket};
+  }).sort((a,b)=>b.score - a.score);
+  const found = scored.filter(x=>x.likely).slice(0, 5);
+  return {found:found.map(x=>x.i), weaker:scored.filter(x=>!found.includes(x)).map(x=>x.i)};
 }
 function pickLabel(labels, type, teamId){
   const re = type === 'bug' ? /^bug$/i : /^feature( request)?$/i;
@@ -678,10 +700,12 @@ function renderPanel(t){
   else if (kind === 'wait') h = '<b>' + esc(t.panel.text) + '</b>';
   else if (kind === 'error') h = '<b class="err">That didn\'t work</b><p class="sub">' + esc(t.panel.text) + '</p><div class="btns"><button data-do="' + t.panel.retry + '">' + (t.panel.retry === 'connect' ? 'Try another key' : 'Search again') + '</button>' + cancel + '</div>';
   else if (kind === 'matches'){
-    const m = t.panel.found, stale = t.checkedFor !== checkKey(t);
+    const m = t.panel.found, weaker = t.panel.weaker, stale = t.checkedFor !== checkKey(t);
+    const match = i=>'<div class="match"><div>' + safeLink(i.url, i.identifier + ' ' + i.title) + '<div class="sub">' + esc(i.state.name) + '</div></div><button data-issue="' + esc(i.id) + '" data-name="' + esc(i.identifier) + '">Mark as duplicate</button></div>';
     h = '<b>' + (m.length ? 'This may already be reported' : 'No likely duplicates found') + '</b>' +
       '<p class="sub">' + (m.length ? 'If one of these is the same problem, add this customer to it.' : 'Search can miss reports that are worded differently.') + '</p>' + (t.panel.mode === 'accept' ? fit : '') +
-      m.map(i=>'<div class="match"><div>' + safeLink(i.url, i.identifier + ' ' + i.title) + '<div class="sub">' + esc(i.state.name) + '</div></div><button data-issue="' + esc(i.id) + '" data-name="' + esc(i.identifier) + '">Mark as duplicate</button></div>').join('') +
+m.map(match).join('') + (t.panel.showWeaker ? weaker.map(match).join('') : '') +
+      (weaker.length && !t.panel.showWeaker ? '<div class="btns"><button class="plain" data-do="weaker" style="margin-left:-10px">Show ' + weaker.length + ' weaker match' + (weaker.length > 1 ? 'es' : '') + '</button></div>' : '') +
       '<div class="btns">' + (stale ? '<button data-do="accept">Search again</button>' : '<button class="' + (m.length ? '' : 'primary') + '" id="linCreate" data-do="create">Create ' + (value(t,'type') === 'bug' ? 'bug' : 'feature request') + '</button>') + cancel + '</div>' +
       (stale ? '<p class="note">The title or team changed, so search again before filing.</p>' : '');
   }
@@ -728,10 +752,10 @@ function accept(t, mode = 'accept'){
   if (!lin.api){ setPanel(t, {kind:'connect', next:mode}); const k = $('linKey'); if (k) k.focus(); return; }
   const api = lin.api, key = checkKey(t);
   return run(t, 'Checking Linear for duplicates…', mode, async ()=>{
-    const d = await api(Q.search, {term:value(t,'title').trim(), teamId:$('linTeam').value});
+    const d = await api(Q.search, {term:value(t,'title').trim(), teamId:$('linTeam').value, first:20});
     if (api !== lin.api){ t.panel = null; return; }
     t.checkedFor = key;
-    t.panel = {kind:'matches', mode, found:d.searchIssues.nodes};
+    t.panel = {kind:'matches', mode, ...rankMatches(value(t,'title'), t.text, d.searchIssues.nodes)};
   }).then(()=>{ const b = $('panel').querySelector('.match button, #linCreate'); if (t.id === currentId && b && document.activeElement === document.body) b.focus(); });
 }
 // Closes the loop: once it's filed, the untouched draft reply tells the customer so.
@@ -859,7 +883,7 @@ function init(){
     const b = e.target.closest('button'), t = current();
     if (!b || !t || t.busy) return;
     if (b.dataset.issue) return markDuplicate(t, b.dataset.issue, b.dataset.name);
-    const go = {cancel:()=>setPanel(t, null), demo:()=>connect(t, demoApi(), true), create:()=>create(t), reopen:()=>reopen(t), connect:()=>setPanel(t, {kind:'connect', next:null}), accept:()=>accept(t), dupe:()=>accept(t,'dupe')}[b.dataset.do];
+    const go = {cancel:()=>setPanel(t, null), weaker:()=>setPanel(t, {...t.panel, showWeaker:true}), demo:()=>connect(t, demoApi(), true), create:()=>create(t), reopen:()=>reopen(t), connect:()=>setPanel(t, {kind:'connect', next:null}), accept:()=>accept(t), dupe:()=>accept(t,'dupe')}[b.dataset.do];
     if (go) go();
   });
   document.addEventListener('keydown', e=>{

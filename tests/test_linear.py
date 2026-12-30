@@ -11,7 +11,7 @@ def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=os.environ.get("CHROME"), args=["--no-sandbox"])
         calls, errors, mode = [], [], {"v": "ok"}
-        dupes = {"v": [{"id": "u1", "identifier": "ENG-7", "title": "<img src=x onerror=alert(1)>", "url": "javascript:alert(1)", "state": {"name": "Todo"}}]}
+        dupes = {"v": [{"id": "u1", "identifier": "ENG-7", "title": "Data export and bulk tag editing <img src=x onerror=alert(1)>", "url": "javascript:alert(1)", "state": {"name": "Todo"}}]}
 
         def handle(route):
             if route.request.method == "OPTIONS":
@@ -121,6 +121,20 @@ def main():
         pg.click("#linDisconnect"); ok(pg.is_hidden("#linTeamRow") and pg.locator("#linCreate").count() == 0, "disconnect clears the pending issue")
         pg = fresh(); mode["v"] = "auth"; pg.click("#linOpen"); pg.fill("#linKey", "bad"); pg.press("#linKey", "Enter"); pg.wait_for_selector("#panel .err")
         ok("didn't accept that key" in out(pg) and pg.is_visible("#linOpen"), "bad key explained")
+
+        # Duplicate matches: Linear's search is loose, so unrelated results are held back
+        issue = lambda n, title: {"id": f"i{n}", "identifier": f"ENG-{n}", "title": title, "url": f"https://linear.app/x/issue/ENG-{n}", "state": {"name": "Todo"}}
+        onboarding = [issue(1, "Get familiar with Linear"), issue(2, "Set up your teams"), issue(3, "Connect your tools"), issue(4, "Import your data")]
+        pg = fresh(); sample(pg, 2); connect(pg); dupes["v"] = onboarding + [issue(5, "Exports return 502 for large workspaces")]; accept(pg)
+        ok("ENG-5" in out(pg) and not any(f"ENG-{n} " in out(pg) for n in (1, 2, 3, 4)), "unrelated results held back, real match kept")
+        ok(calls[-1][0]["variables"]["first"] == 20, "asks Linear for enough results to filter")
+        pg.click('[data-do="weaker"]'); ok("ENG-1 " in out(pg) and pg.locator("#panel [data-issue]").count() == 5, "held-back results can still be shown")
+        pg.click('[data-do="cancel"]'); dupes["v"] = onboarding; accept(pg)
+        ok("No likely duplicates" in out(pg) and "Show 4 weaker matches" in out(pg), "only unrelated results counts as no match")
+        for text, title, want in [("Subject: SSO login down\n\nNobody can get in", "SSO broken", True), ("Subject: Webhook retries fail\n\nHelp", "Retry webhooks with backoff", True),
+                                  ("Subject: Page crashes\n\nThe invoice PDF never finishes downloading", "Invoice PDF download", True), ("Subject: Page crashes\n\nOur team uses other tools", "Connect your tools", False)]:
+            pg.click('[data-do="cancel"]'); dupes["v"] = [issue(8, title)]; paste(pg, text); accept(pg)
+            ok(("ENG-8" in out(pg)) == want, f"'{title}' {'matches' if want else 'does not match'} its ticket")
 
         # Demo
         pg = fresh(); sample(pg, 2); pg.keyboard.press("1"); pg.click("#linDemo"); pg.wait_for_selector("#panel .match")
