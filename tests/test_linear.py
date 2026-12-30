@@ -1,6 +1,6 @@
 """Browser tests for the Linear hand-off. Linear's API is mocked; no key or account needed.
 Run: pip install playwright && python tests/test_linear.py   (CHROME=/path/to/chrome to use an installed browser)"""
-import json, os, pathlib
+import datetime, json, os, pathlib
 from playwright.sync_api import sync_playwright
 
 PAGE = pathlib.Path(__file__).parents[1].joinpath("index.html").as_uri()
@@ -30,8 +30,9 @@ def main():
             if "TriageCreate" in q: return send({"data": {"issueCreate": {"success": True, "issue": {"id": "n", "identifier": "ENG-9", "title": body["variables"]["input"]["title"], "url": "https://linear.app/x/issue/ENG-9"}}}})
             return send({"data": {"commentCreate": {"success": True, "comment": {"id": "c", "url": "https://linear.app/x/issue/ENG-7#c"}}}})
 
-        def fresh():
-            pg = b.new_page()
+        def fresh(now=None):
+            pg = b.new_page(timezone_id="America/Los_Angeles", locale="en-US")
+            if now: pg.clock.install(time=now)
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.on("dialog", lambda d: (errors.append("dialog: script ran"), d.dismiss()))
             pg.route("https://api.linear.app/**", handle)
@@ -94,9 +95,36 @@ def main():
         pg.keyboard.press("j"); ok(pg.inner_text("#tid") == "T-2", "J moves down"); pg.keyboard.press("k"); ok(pg.inner_text("#tid") == "T-1", "K moves up")
         pg.keyboard.press("j"); pg.keyboard.press("2"); ok("Kept in support" in row(pg, 1) and pg.inner_text("#count") == "4" and not calls, "2 declines and sends nothing")
         pg.click('[data-do="reopen"]'); ok(pg.inner_text("#count") == "5", "declined ticket can return to triage")
-        pg.keyboard.press("h"); ok("Snoozed" in pg.inner_text("#queue") and pg.inner_text("#tid") == "T-3", "H snoozes and moves on")
+        pg.keyboard.press("h"); pg.keyboard.press("Enter"); ok("Snoozed" in pg.inner_text("#queue") and pg.inner_text("#tid") == "T-3", "H then Enter snoozes and moves on")
         pg.click("#linTitle"); pg.keyboard.type("2hj1"); ok(pg.inner_text("#count") == "4" and "2hj1" in pg.input_value("#linTitle"), "typing in a field doesn't trigger shortcuts")
         sample(pg, 0); sample(pg, 2); ok("2hj1" in pg.input_value("#linTitle"), "edits stay with their ticket")
+
+        # Snooze. The clock is faked: Tuesday 29 December 2026, 4:30 PM in Los Angeles
+        at = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone(datetime.timedelta(hours=-8)))
+        tues = at(2026, 12, 29, 16, 30)
+        count = lambda pg: pg.inner_text("#count")
+        pg = fresh(tues); pg.keyboard.press("h")
+        ok(all(x in out(pg) for x in ["In 1 hour", "Tomorrow", "Next week"]) and count(pg) == "5", "H offers times and doesn't snooze yet")
+        pg.keyboard.press("Escape"); ok(pg.is_hidden("#panel") and count(pg) == "5", "Escape backs out")
+        pg.keyboard.press("h"); pg.click('[data-snooze="hour"]')
+        ok("Back Tue, Dec 29, 5:30 PM" in row(pg, 0) and count(pg) == "4", "queue shows when it comes back")
+        pg.fill("#reply", "half-written"); pg.clock.fast_forward("59:00"); ok(count(pg) == "4", "still snoozed a minute early")
+        pg.clock.fast_forward("01:30"); ok(count(pg) == "5" and "Back from snooze" in row(pg, 0), "comes back on its own")
+        ok(pg.inner_text("#tid") == "T-2" and pg.input_value("#reply") == "half-written", "a returning ticket doesn't interrupt the open one")
+        sample(pg, 0); pg.evaluate("document.activeElement.blur()"); pg.keyboard.press("2")
+        ok("Back from snooze" not in row(pg, 0), "the label clears once it's handled")
+        pg = fresh(tues); pg.keyboard.press("h"); pg.click('[data-snooze="tomorrow"]'); ok("Wed, Dec 30, 9:00 AM" in row(pg, 0), "tomorrow means 9 AM")
+        sample(pg, 1); pg.keyboard.press("h"); pg.click('[data-snooze="week"]'); ok("Mon, Jan 4, 9:00 AM" in row(pg, 1), "next week means Monday 9 AM")
+        ok(pg.inner_text("#queue").index("Dec 30") < pg.inner_text("#queue").index("Jan 4"), "soonest snooze listed first")
+        sample(pg, 1); ok("Mon, Jan 4" in out(pg), "open snoozed ticket says when"); pg.click('[data-do="reopen"]')
+        pg.clock.fast_forward(240 * 3600_000); ok(count(pg) == "5" and "Back from snooze" not in row(pg, 1), "brought back early, it doesn't return twice")
+        pg = fresh(at(2027, 1, 3, 10, 0)); pg.keyboard.press("h"); ok("Tomorrow" in out(pg) and "Next week" not in out(pg), "on Sunday, tomorrow and next week are one option")
+        pg = fresh(tues); pg.keyboard.press("h"); pg.fill("#snoozeAt", "2026-12-29T16:00"); pg.click("#snoozeSet"); ok(count(pg) == "5" and "in the future" in pg.inner_text("#toast"), "a past time is refused")
+        pg.fill("#snoozeAt", "2027-02-10T08:15"); pg.press("#snoozeAt", "Enter"); ok("Feb 10, 8:15 AM" in row(pg, 0), "custom time")
+        [pg.clock.fast_forward(360 * 3600_000) for _ in range(2)]; ok(count(pg) == "4", "long snoozes aren't cut short")
+        pg = fresh(tues)
+        for _ in range(5): pg.keyboard.press("h"); pg.keyboard.press("Enter")
+        ok(pg.is_visible("#none"), "everything can be snoozed"); pg.clock.fast_forward("01:01:00"); ok(count(pg) == "5" and pg.inner_text("#tid") == "T-1", "an empty inbox opens the first ticket back")
 
         # Linear
         pg = fresh(); sample(pg, 2); connect(pg)

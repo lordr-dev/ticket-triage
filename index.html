@@ -28,7 +28,7 @@ button.plain{background:none;border-color:transparent;color:var(--muted)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 kbd{font:11px/1 var(--mono);color:var(--dim);border:1px solid var(--line2);border-radius:4px;padding:2px 4px}
 button.primary kbd{color:#5b1f29;border-color:#c95867}
-input[type=text],input[type=password],textarea,select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+input[type=text],input[type=password],input[type=datetime-local],textarea,select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 textarea{resize:vertical;font:12.5px/1.6 var(--mono)}
 h2{font-size:12px;font-weight:600;color:var(--muted);margin:24px 0 8px}
 p{margin:0}
@@ -80,8 +80,9 @@ mark.m-bad{border-color:var(--bad)}mark.m-warn{border-color:var(--warn)}mark.m-i
 .match{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
 .match:first-of-type{margin-top:10px}
 .match>div{flex:1 1 220px;min-width:0}
-#linKeyForm{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-#linKeyForm input{flex:1 1 180px;width:auto}
+#linKeyForm,#snoozeForm{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+#linKeyForm input,#snoozeForm input{flex:1 1 180px;width:auto}
+#snoozeForm input{max-width:240px}
 
 /* properties */
 .props{padding:14px}
@@ -122,7 +123,7 @@ mark.m-bad{border-color:var(--bad)}mark.m-warn{border-color:var(--warn)}mark.m-i
   .actions kbd,.hint{display:none}
   .actions{position:fixed;bottom:0;left:0;right:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--pane);border-top:1px solid var(--line);z-index:1}
   .actions button{flex:1;justify-content:center;padding:8px 6px}
-  input[type=text],input[type=password],textarea,select{font-size:16px}
+  input[type=text],input[type=password],input[type=datetime-local],textarea,select{font-size:16px}
   .toast{bottom:76px}
 }
 .actions{display:flex;gap:6px}
@@ -623,7 +624,7 @@ const inTriage = () => tickets.filter(t=>t.status === 'triage').sort((a,b)=>valu
 
 // edits holds only what the person changed, so everything else keeps following the ticket text.
 function makeTicket(text, tier){
-  const t = {id:nextId++, text, tier, status:'triage', edits:{}, panel:null, busy:false, checkedFor:null, op:0, editing:false, result:null};
+  const t = {id:nextId++, text, tier, status:'triage', edits:{}, panel:null, busy:false, checkedFor:null, op:0, editing:false, result:null, until:null, returned:false};
   retriage(t);
   return t;
 }
@@ -637,6 +638,17 @@ function retriage(t){
 function value(t, k){ return k in t.edits ? t.edits[k] : t.auto[k]; }
 const checkKey = t => value(t,'title').trim() + '\n' + $('linTeam').value;
 
+/* ---------- snooze times ---------- */
+const whenText = ms => new Date(ms).toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+// 9 AM local time, so daylight saving changes don't shift it.
+function morning(days){ const d = new Date(); d.setDate(d.getDate() + days); d.setHours(9, 0, 0, 0); return d.getTime(); }
+function snoozeOptions(){
+  const toMonday = (8 - new Date().getDay()) % 7 || 7;
+  const list = [{id:'hour', label:'In 1 hour'}, {id:'tomorrow', label:'Tomorrow', at:morning(1)}];
+  if (toMonday > 1) list.push({id:'week', label:'Next week', at:morning(toMonday)});
+  return list;
+}
+
 /* ---------- rendering ---------- */
 const safeLink = (url, text) => /^https:\/\/linear\.app\//.test(url || '') ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + '</a>' : esc(text);
 function priIcon(p){
@@ -647,9 +659,9 @@ function renderQueue(){
   const triageList = inTriage();
   const row = t => '<button class="item ' + (t.status in DONE ? 'closed' : '') + '" data-id="' + t.id + '" aria-current="' + (t.id === currentId) + '">' + priIcon(value(t,'priority')) +
     '<span class="t">' + esc(value(t,'title') || 'New ticket') + '</span><span class="id">T-' + t.id + '</span>' +
-    '<span class="s">' + esc([t.r.name, t.tier, DONE[t.status] || t.r.category].filter(Boolean).join(' · ')) + '</span></button>';
+    '<span class="s">' + esc([t.r.name, t.tier, DONE[t.status] || (t.status === 'snoozed' ? 'Back ' + whenText(t.until) : t.returned ? 'Back from snooze' : t.r.category)].filter(Boolean).join(' · ')) + '</span></button>';
   const group = (name, list) => list.length ? '<div class="group">' + name + '</div>' + list.map(row).join('') : '';
-  $('queue').innerHTML = group('To triage', triageList) + group('Snoozed', tickets.filter(t=>t.status === 'snoozed')) + group('Done', tickets.filter(t=>t.status in DONE));
+  $('queue').innerHTML = group('To triage', triageList) + group('Snoozed', tickets.filter(t=>t.status === 'snoozed').sort((a,b)=>a.until - b.until)) + group('Done', tickets.filter(t=>t.status in DONE));
   $('count').textContent = triageList.length || '';
 }
 function setField(id, v){ const el = $(id); if (el.value !== String(v)) el.value = v; }
@@ -691,12 +703,15 @@ function renderPanel(t){
   const fit = ISSUE_CATS[t.r.category] ? '' : '<p class="sub">' + esc(t.r.category) + ' tickets normally stay with ' + esc(t.r.team) + '. File this only if there\'s a bug or product gap behind it.</p>';
   const cancel = '<button class="plain" data-do="cancel">Cancel</button>';
   let h = '';
-  if (t.status === 'snoozed') h = '<b>Snoozed</b><p class="sub">Out of the queue until you bring it back.</p><div class="btns"><button data-do="reopen">Move back to triage</button></div>';
+  if (t.status === 'snoozed') h = '<b>Snoozed until ' + esc(whenText(t.until)) + '</b><p class="sub">It comes back on its own while this page is open. Reloading resets the queue.</p><div class="btns"><button data-do="reopen">Move back to triage</button></div>';
   else if (t.status === 'declined') h = '<b>Kept in support</b><p class="sub">Nothing was sent to Linear. The reply below is ready to copy.</p><div class="btns"><button data-do="reopen">Move back to triage</button></div>';
   else if (t.status in DONE) h = '<b>' + t.result.html + '</b><p class="sub">' + esc(t.result.note) + '</p>';
   else if (kind === 'connect') h = '<b>Connect Linear to continue</b><p class="sub">Use your own workspace, or try the demo. The demo sends nothing.</p>' +
     '<form id="linKeyForm" autocomplete="off"><input type="password" id="linKey" placeholder="Linear personal API key" aria-label="Linear personal API key" autocomplete="off" spellcheck="false"><button type="submit" class="primary">Connect</button></form>' +
     '<p class="note">The key is kept in memory only, sent only to api.linear.app, and gone when you reload the page.</p><div class="btns"><button id="linDemo" data-do="demo">Try the demo workspace</button>' + cancel + '</div>';
+  else if (kind === 'snooze') h = '<b>Snooze until</b><div class="btns">' +
+    t.panel.options.map(o=>'<button data-snooze="' + o.id + '"' + (o.at ? ' title="' + esc(whenText(o.at)) + '"' : '') + '>' + o.label + '</button>').join('') + '</div>' +
+    '<form id="snoozeForm"><input type="datetime-local" id="snoozeAt" aria-label="Snooze until a date and time"><button type="submit" id="snoozeSet">Set time</button>' + cancel.replace('<button', '<button type="button"') + '</form>';
   else if (kind === 'wait') h = '<b>' + esc(t.panel.text) + '</b>';
   else if (kind === 'error') h = '<b class="err">That didn\'t work</b><p class="sub">' + esc(t.panel.text) + '</p><div class="btns"><button data-do="' + t.panel.retry + '">' + (t.panel.retry === 'connect' ? 'Try another key' : 'Search again') + '</button>' + cancel + '</div>';
   else if (kind === 'matches'){
@@ -729,14 +744,31 @@ function select(id, open = true){
 /* ---------- triage actions ---------- */
 function finish(t, status, msg){
   const order = inTriage(), at = order.indexOf(t);
-  t.status = status; t.panel = null; t.editing = false;
+  t.status = status; t.panel = null; t.editing = false; t.returned = false;
   const rest = order.filter(x=>x !== t);
   if (t.id === currentId && status === 'snoozed') select(rest.length ? rest[Math.min(at, rest.length - 1)].id : null, rest.length > 0);
   else render();
   toast(msg);
 }
 const decline = t => finish(t, 'declined', 'T-' + t.id + ' kept in support');
-const snooze = t => finish(t, 'snoozed', 'T-' + t.id + ' snoozed');
+function snooze(t){
+  setPanel(t, {kind:'snooze', options:snoozeOptions()});
+  $('docScroll').scrollTop = 0;
+  $('panel').querySelector('[data-snooze]').focus();
+}
+function snoozeUntil(t, at){
+  if (!(at > Date.now())){ toast('Pick a time in the future'); return; }
+  t.until = at;
+  finish(t, 'snoozed', 'T-' + t.id + ' snoozed until ' + whenText(at));
+}
+// Compares against the clock instead of using one long timer, which browsers delay in background tabs and while the computer sleeps.
+function wake(){
+  const back = tickets.filter(t=>t.status === 'snoozed' && t.until <= Date.now());
+  if (!back.length) return;
+  back.forEach(t=>{ t.status = 'triage'; t.until = null; t.returned = true; });
+  if (current()) render(); else select(inTriage()[0].id, false);
+  toast(back.length === 1 ? 'T-' + back[0].id + ' is back from snooze' : back.length + ' tickets are back from snooze');
+}
 function setPanel(t, panel){ t.panel = panel; if (t.id === currentId) renderDetail(); }
 async function run(t, text, retry, fn){
   if (t.busy) return;
@@ -792,7 +824,7 @@ function markDuplicate(t, id, name){
     finish(t, 'duplicate', demo ? 'Demo: nothing was sent' : 'Added to ' + name);
   });
 }
-function reopen(t){ t.status = 'triage'; t.panel = null; render(); }
+function reopen(t){ t.status = 'triage'; t.panel = null; t.until = null; render(); }
 function newTicket(){
   let t = tickets.find(x=>!x.text.trim() && x.status === 'triage');
   if (!t){ t = makeTicket('', 'Pro'); t.auto.title = ''; tickets.push(t); }
@@ -874,6 +906,7 @@ function init(){
   });
   $('panel').addEventListener('submit', e=>{
     e.preventDefault();
+    if (e.target.id === 'snoozeForm') return snoozeUntil(current(), new Date($('snoozeAt').value).getTime());
     const key = $('linKey').value.trim();
     if (!key){ toast('Enter a Linear API key first'); return; }
     $('linKey').value = '';
@@ -883,6 +916,10 @@ function init(){
     const b = e.target.closest('button'), t = current();
     if (!b || !t || t.busy) return;
     if (b.dataset.issue) return markDuplicate(t, b.dataset.issue, b.dataset.name);
+    if (b.dataset.snooze){
+      const o = t.panel.options.find(x=>x.id === b.dataset.snooze);
+      return snoozeUntil(t, o.at || Date.now() + 3600e3);
+    }
     const go = {cancel:()=>setPanel(t, null), weaker:()=>setPanel(t, {...t.panel, showWeaker:true}), demo:()=>connect(t, demoApi(), true), create:()=>create(t), reopen:()=>reopen(t), connect:()=>setPanel(t, {kind:'connect', next:null}), accept:()=>accept(t), dupe:()=>accept(t,'dupe')}[b.dataset.do];
     if (go) go();
   });
@@ -894,6 +931,8 @@ function init(){
       escape:()=>{ const t = current(); if (t && t.panel && !t.busy) setPanel(t, null); }}[k];
     if (go){ e.preventDefault(); go(); }
   });
+  setInterval(wake, 10000);
+  document.addEventListener('visibilitychange', wake);
   tickets = SAMPLES.map(s=>makeTicket(s.text, s.tier));
   select(inTriage()[0].id, location.hash === '#sample');
 }
