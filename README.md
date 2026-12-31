@@ -2,11 +2,11 @@
 
 A single-file, keyboard-first triage inbox for customer support tickets, with rule-based sorting. Paste a ticket, pick the customer's plan tier, and get a category, priority, extracted entities, suggested routing, a "what to ask next" checklist, and an editable draft reply — all computed in plain JavaScript, in your browser. No AI and no build step. It can also turn the ticket into a Linear issue; nothing leaves the page unless you connect Linear.
 
-**Live demo:** https://rajprasad19.github.io/ticket-triage/
+**Live demo:** https://lordr-dev.github.io/ticket-triage/
 
 ![Ticket Triage Helper screenshot](screenshot.webp)
 
-Built by [Raj Prasad](https://github.com/rajprasad19) as a portfolio project.
+Built by [Raj Prasad](https://github.com/lordr-dev) as a portfolio project.
 
 ## Features
 
